@@ -1,4 +1,4 @@
-/// Représente une résidence enregistrée dans Supabase.
+/// Représente une résidence enregistrée dans Cloud Firestore.
 class Residence {
   const Residence({
     required this.id,

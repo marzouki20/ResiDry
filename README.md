@@ -37,23 +37,17 @@ flutter devices
 flutter run -d <device-id>
 ```
 
-Run the project checks with:
-<!-- Content retained from dev -->
-For your first local run, copy the example config and fill in `.env`:
+Before the first run, configure Firebase for this Flutter application:
 
-```powershell
-Copy-Item .env.example .env
+```bash
+dart pub global activate flutterfire_cli
+flutterfire configure
 ```
 
-Open the root `.env` file and replace the example values. The local `.env`
-already contains this project's Supabase URL and publishable key; enter the
-hCaptcha **site key** and Google web OAuth client ID if you use those features.
-
-`.env` is ignored by Git and bundled into the app. It is for public client-side
-configuration only; anything included in a Flutter app can be extracted.
-
-Run the relevant checks:
-<!-- End combined content -->
+This generates `lib/firebase_options.dart` and downloads the platform Firebase
+configuration files. Enable Email/Password and Google in Firebase Authentication,
+then create the `users`, `residences`, and `lockers` collections in Cloud
+Firestore.
 
 ```bash
 flutter analyze
@@ -80,45 +74,20 @@ flutter test
 | Livreur | Delivery/order interface |
 | Société de lavage | Laundry-company interface |
 
-Email/password and Google sign-in use Supabase Auth. Email signup sends a
-verification code; users must enter it before the app signs them in. Password
-recovery also uses an email code. The app checks email syntax, while successful
-code verification proves the user can receive mail at that address. The
-**Remember me** option controls whether the Supabase session survives an app
-restart. hCaptcha protects signup, password sign-in, Google sign-in, email
-verification, resend, and password recovery.
+Email/password and Google sign-in use Firebase Authentication. Firebase sends
+email-verification and password-reset links. The **Remember me** checkbox keeps
+the account email in local preferences; Firebase Authentication also maintains
+its own secure native session.
 
-### Supabase email and hCaptcha setup
+### Firebase setup
 
-1. In **Supabase → Authentication → Sign In / Providers → Email**, enable
-   **Confirm email**.
-2. In **Supabase → Authentication → Email Templates**, update both **Confirm
-   signup** and **Reset password** templates to include the six-digit code:
-
-   ```html
-   <p>Your ResiDry verification code is: <strong>{{ .Token }}</strong></p>
-   ```
-
-   Keep the code private and do not include the Supabase secret key in an email
-   or the app.
-3. Configure a custom SMTP provider in Supabase **Authentication → SMTP
-   Settings** for reliable delivery and higher sending limits. Supabase's
-   built-in mail service is rate-limited and intended for testing.
-4. Create an hCaptcha site and copy its **site key**. Add the hostname passed
-   as `HCAPTCHA_DOMAIN` to that hCaptcha site's allowed domains. The default
-   is `localhost` for development; use a hostname you control for production.
-5. In **Supabase → Authentication → Bot and Abuse Protection**, enable CAPTCHA,
-   select **hCaptcha**, and enter the hCaptcha **secret key**. The secret stays
-   in Supabase and must never be included in the Flutter app.
-6. Put the hCaptcha site key and allowed hostname in the local `.env` file.
-   The site key is public; do not put the hCaptcha secret or SMTP credentials
-   in `.env`.
-7. Copy the Supabase project URL and publishable key into `.env`. These are
-   client-side public values. Never put a Supabase `service_role` or secret key
-   in the app.
-
-Google sign-in additionally requires an OAuth web client ID, Android OAuth
-client registration, and Google as an enabled provider in the Supabase project.
+1. Create a Firebase project and register Android/iOS apps with the package and
+   bundle identifiers used by this project.
+2. Run `flutterfire configure` at the project root and commit the generated
+   `lib/firebase_options.dart` (it contains public project identifiers).
+3. In **Firebase Authentication**, enable **Email/Password** and **Google**.
+4. In **Cloud Firestore**, create the database and deploy restrictive security
+   rules before adding real user data.
 
 ### Google Sign-In setup (Android)
 
@@ -327,13 +296,11 @@ laundry_request_id
 order_id
 ```
 <!-- Content retained from dev -->
-Email/password and Google authentication are handled by Supabase Auth through
-`lib/database/supabase_connection.dart`; the display name and application role
-are stored as Supabase user metadata. Signup email verification and password
-recovery use six-digit codes. hCaptcha tokens are collected in a WebView and
-sent with Supabase Auth requests. **Remember me** controls persistent Supabase
-session storage; without it, the session lasts until the app is closed. Google
-identity tokens are obtained with `google_sign_in` and verified by Supabase.
+Email/password and Google authentication are handled by Firebase Authentication
+through `lib/database/firebase_connection.dart`. Display names are stored in
+Firebase Auth, while roles and application profiles are stored in the Firestore
+`users` collection. Google identity tokens are exchanged through
+`google_sign_in` and Firebase Authentication.
 <!-- End combined content -->
 
 ## Testing
@@ -371,7 +338,7 @@ currently use demonstration data.
 
 ## Data and Prototype Boundaries
 
-- User accounts are managed by Supabase Auth; the app does not store account
+- User accounts are managed by Firebase Authentication; the app does not store account
   passwords in a local database.
 - Casier screens currently display sample data defined in
   `presentation/widgets/casier_components.dart`.
@@ -444,7 +411,7 @@ owners, and never commit passwords, API keys or private credentials.
 ## Technologies
 
 - Flutter and Dart
-- Supabase Auth for account authentication
+- Firebase Authentication and Cloud Firestore
 - IoT and AI concepts represented in the locker UI prototype
 - Git and GitHub
 

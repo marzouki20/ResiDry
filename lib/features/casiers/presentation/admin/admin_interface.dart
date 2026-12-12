@@ -39,7 +39,7 @@ class _AdminInterfaceState extends State<AdminInterface> {
       if (!mounted) return;
       setState(() => _lockers = lockers);
     } catch (_) {
-      if (mounted) _showMessage('Impossible de charger les casiers Supabase.');
+      if (mounted) _showMessage('Impossible de charger les casiers Firebase.');
     } finally {
       if (mounted) setState(() => _loadingLockers = false);
     }
@@ -809,7 +809,7 @@ class _AdminInterfaceState extends State<AdminInterface> {
         setState(() => _lockers.remove(locker));
         _showMessage('Casier ${locker.id} supprimé.');
       } catch (_) {
-        if (mounted) _showMessage('Suppression Supabase impossible.');
+        if (mounted) _showMessage('Suppression Firebase impossible.');
       }
     }
   }
@@ -872,7 +872,7 @@ class _AdminInterfaceState extends State<AdminInterface> {
         _showMessage(locker == null ? 'Casier créé.' : 'Casier mis à jour.');
       }
     } catch (_) {
-      if (mounted) _showMessage('Enregistrement Supabase impossible.');
+      if (mounted) _showMessage('Enregistrement Firebase impossible.');
     }
   }
 
@@ -1093,20 +1093,6 @@ class _LockerFormDialogState extends State<_LockerFormDialog> {
               : null,
     ),
   );
-
-  void _openDetails(LockerRecord locker) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _LockerDetailsPage(locker: locker),
-      ),
-    );
-  }
-
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
 }
 
 class _LockerDetailsPage extends StatelessWidget {

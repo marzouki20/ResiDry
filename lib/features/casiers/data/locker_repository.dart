@@ -1,23 +1,39 @@
-import '../../../database/supabase_connection.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+import '../../../database/firebase_connection.dart';
 import '../presentation/widgets/casier_components.dart';
 
 class LockerRepository {
   LockerRepository._();
 
-  static final _client = SupabaseConnection.client;
+  // Firebase is initialized by main.dart in production. Keeping a small local
+  // fallback lets the demonstration interface remain usable before Firebase is
+  // configured (and keeps UI tests independent from a live backend).
+  static final _offlineLockers = demoLockers.map(_copy).toList();
+
+  static bool get _firebaseIsInitialized => Firebase.apps.isNotEmpty;
+
+  static FirebaseFirestore get _firestore => FirebaseConnection.firestore;
 
   static Future<List<LockerRecord>> list() async {
-    final rows = await _client.from('lockers').select().order('id');
-    final users = await _client.from('users').select('id, username');
+    if (!_firebaseIsInitialized) {
+      return _offlineLockers.map(_copy).toList();
+    }
+    final rows = await _firestore
+        .collection('lockers')
+        .orderBy(FieldPath.documentId)
+        .get();
+    final users = await _firestore.collection('users').get();
     final namesById = <String, String>{
-      for (final user in users as List)
-        user['id'].toString(): user['username'] as String? ?? 'Non attribué',
+      for (final user in users.docs)
+        user.id: user.data()['username'] as String? ?? 'Non attribué',
     };
 
-    return (rows as List).map((row) {
-      final data = row as Map<String, dynamic>;
+    return rows.docs.map((row) {
+      final data = row.data();
       return LockerRecord(
-        id: data['id'].toString(),
+        id: row.id,
         resident: data['resident_id'] == null
             ? 'Non attribué'
             : namesById[data['resident_id'].toString()] ?? 'Non attribué',
@@ -39,18 +55,26 @@ class LockerRepository {
   }
 
   static Future<void> save(LockerRecord locker) async {
+    if (!_firebaseIsInitialized) {
+      final index = _offlineLockers.indexWhere((item) => item.id == locker.id);
+      if (index == -1) {
+        _offlineLockers.add(_copy(locker));
+      } else {
+        _offlineLockers[index] = _copy(locker);
+      }
+      return;
+    }
     String? residentId;
     if (locker.resident != 'Non attribué') {
-      final user = await _client
-          .from('users')
-          .select('id')
-          .eq('username', locker.resident)
-          .maybeSingle();
-      residentId = user?['id']?.toString();
+      final users = await _firestore
+          .collection('users')
+          .where('username', isEqualTo: locker.resident)
+          .limit(1)
+          .get();
+      residentId = users.docs.isEmpty ? null : users.docs.first.id;
     }
 
-    await _client.from('lockers').upsert({
-      'id': locker.id,
+    await _firestore.collection('lockers').doc(locker.id).set({
       'resident_id': residentId,
       'apartment': locker.apartment,
       'max_weight_kg': locker.maxWeight,
@@ -65,12 +89,35 @@ class LockerRepository {
       'locked': locker.locked,
       'connected': locker.connected,
       'status': _databaseStatus(locker.status),
-      'last_seen_at': DateTime.now().toIso8601String(),
-    }, onConflict: 'id');
+      'lastSeenAt': FieldValue.serverTimestamp(),
+    });
   }
 
-  static Future<void> delete(String id) =>
-      _client.from('lockers').delete().eq('id', id);
+  static Future<void> delete(String id) {
+    if (!_firebaseIsInitialized) {
+      _offlineLockers.removeWhere((locker) => locker.id == id);
+      return Future.value();
+    }
+    return _firestore.collection('lockers').doc(id).delete();
+  }
+
+  static LockerRecord _copy(LockerRecord locker) => LockerRecord(
+    id: locker.id,
+    resident: locker.resident,
+    apartment: locker.apartment,
+    maxWeight: locker.maxWeight,
+    lockerType: locker.lockerType,
+    climateMonitoring: locker.climateMonitoring,
+    rfidEnabled: locker.rfidEnabled,
+    electronicLock: locker.electronicLock,
+    weight: locker.weight,
+    temperature: locker.temperature,
+    humidity: locker.humidity,
+    doorOpen: locker.doorOpen,
+    locked: locker.locked,
+    connected: locker.connected,
+    status: locker.status,
+  );
 
   static String _databaseStatus(String status) => switch (status) {
     'Disponible' => 'available',

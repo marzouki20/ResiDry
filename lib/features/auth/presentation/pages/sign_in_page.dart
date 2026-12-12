@@ -68,11 +68,12 @@ class SignInPage extends StatelessWidget {
             ),
           ),
         ),
-        Row(
-          children: [
-            SizedBox(
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final rememberControl = SizedBox(
               height: 40,
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Checkbox(
                     value: rememberMe,
@@ -88,9 +89,8 @@ class SignInPage extends StatelessWidget {
                   ),
                 ],
               ),
-            ),
-            const Spacer(),
-            TextButton(
+            );
+            final forgotPassword = TextButton(
               onPressed: onForgotPassword,
               style: TextButton.styleFrom(
                 foregroundColor: AppColors.navy,
@@ -98,8 +98,21 @@ class SignInPage extends StatelessWidget {
                 textStyle: const TextStyle(fontWeight: FontWeight.w700),
               ),
               child: const Text('Forgot password?'),
-            ),
-          ],
+            );
+
+            if (constraints.maxWidth >= 380) {
+              return Row(
+                children: [rememberControl, const Spacer(), forgotPassword],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                rememberControl,
+                Align(alignment: Alignment.centerRight, child: forgotPassword),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 9),
         PrimaryAuthButton(
