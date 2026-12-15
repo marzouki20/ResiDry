@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "948016843211",
+    "project_id": "residry-f6dbc",
+    "storage_bucket": "residry-f6dbc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:948016843211:android:cd1a158e5c81a44f92ce4e",
+        "android_client_info": {
+          "package_name": "com.residry.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "948016843211-e0t8o4bpevlvcllooqohav0llobqtl39.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.residry.app",
+            "certificate_hash": "1fa51e8d654afba7a31fc74466aaf6939917cc81"
+          }
+        },
+        {
+          "client_id": "948016843211-nml7li52u2in25ck2nd256bhp8abaov6.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCqAIbg_ybbcdcAsSppaSiOnMbA2674XZk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "948016843211-nml7li52u2in25ck2nd256bhp8abaov6.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

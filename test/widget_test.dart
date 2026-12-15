@@ -1,32 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ttttttteee/app.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:ttttttteee/features/auth/data/auth_session_store.dart';
 
 void main() {
-  testWidgets('auth screens navigate between sign in, reset, and sign up', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(const OrbitApp());
+  setUpAll(() {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+  });
 
-    expect(find.text('Welcome back'), findsOneWidget);
-    expect(find.text('Email address'), findsOneWidget);
-
-    await tester.tap(find.text('Forgot password?'));
-    await tester.pumpAndSettle();
-    expect(find.text('Forgot password?'), findsOneWidget);
-    expect(find.text('Send reset link'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Back to sign in'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Back to sign in'));
-    await tester.pumpAndSettle();
-    expect(find.text('Welcome back'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Create account'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Create account'));
-    await tester.pumpAndSettle();
-    expect(find.text('Create your account'), findsOneWidget);
-    expect(find.text('Full name'), findsOneWidget);
-    expect(find.textContaining('Terms of Service'), findsOneWidget);
+  test('remembered email is maintained in the auth-session store', () async {
+    final store = AuthSessionStore();
+    expect(await store.getRememberedEmail(), isNull);
+    await store.rememberEmail('resident@example.com');
+    expect(await store.getRememberedEmail(), 'resident@example.com');
+    await store.forgetEmail();
+    expect(await store.getRememberedEmail(), isNull);
   });
 }

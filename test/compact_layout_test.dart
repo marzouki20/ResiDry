@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:ttttttteee/features/auth/presentation/auth_screen.dart';
 import 'package:ttttttteee/features/casiers/presentation/admin/admin_interface.dart';
 import 'package:ttttttteee/features/delivery_drivers/presentation/driver_interface.dart';
@@ -41,6 +43,11 @@ void _expectNoLayoutError(WidgetTester tester, String screen) {
 }
 
 void main() {
+  setUpAll(() {
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+  });
+
   testWidgets('primary interfaces fit a compact 6.2-inch phone viewport', (
     WidgetTester tester,
   ) async {

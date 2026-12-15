@@ -7,6 +7,7 @@ import '../features/laundry_companies/data/sample_laundry_data.dart';
 import '../features/laundry_companies/domain/models/machine.dart';
 import '../features/laundry_companies/domain/models/societe_lavage.dart';
 import '../features/residents/mock/residents_mock_data.dart';
+import '../models/residence.dart';
 
 class AppDatabase {
   AppDatabase._();
@@ -36,7 +37,9 @@ class AppDatabase {
         await _createMachinesTable(database);
         await _seedInitialSocietes(database);
         await _createResidentsTable(database);
+        await _createResidencesTable(database);
         await _seedResidents(database);
+        await _seedResidences(database);
       },
       onUpgrade: (database, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -60,6 +63,8 @@ class AppDatabase {
               "ALTER TABLE machines ADD COLUMN programmeActuel TEXT",
             );
           } catch (_) {}
+          await _createResidencesTable(database);
+          await _seedResidences(database);
         }
       },
     );
@@ -153,6 +158,20 @@ class AppDatabase {
     ''');
   }
 
+  Future<void> _createResidencesTable(Database database) async {
+    await database.execute('''
+      CREATE TABLE residences (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        address TEXT NOT NULL,
+        city TEXT NOT NULL,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        radius REAL NOT NULL
+      )
+    ''');
+  }
+
   Future<void> _seedResidents(Database database) async {
     final count = Sqflite.firstIntValue(
       await database.rawQuery('SELECT COUNT(*) FROM residents'),
@@ -169,6 +188,19 @@ class AppDatabase {
 
     for (final resident in demoResidents) {
       await database.insert('residents', resident.toMap()..remove('id'));
+    }
+  }
+
+  Future<void> _seedResidences(Database database) async {
+    final count = Sqflite.firstIntValue(
+      await database.rawQuery('SELECT COUNT(*) FROM residences'),
+    );
+    if (count != null && count > 0) {
+      return;
+    }
+
+    for (final residence in defaultResidences) {
+      await database.insert('residences', residence.toMap());
     }
   }
 
@@ -251,6 +283,12 @@ class AppDatabase {
   Future<int> createResident(ResidentProfile resident) async {
     final database = await this.database;
     return database.insert('residents', resident.toMap()..remove('id'));
+  }
+
+  Future<List<Residence>> listResidences() async {
+    final database = await this.database;
+    final rows = await database.query('residences', orderBy: 'name ASC');
+    return rows.map(Residence.fromMap).toList();
   }
 
   Future<List<ResidentProfile>> listResidents() async {
