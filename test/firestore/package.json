@@ -1,0 +1,15 @@
+{
+  "name": "residry-firestore-rules-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node rules.test.mjs",
+    "migrate:metadata": "node migrate_apartment_metadata.mjs",
+    "audit:test-data": "node audit_test_data.mjs"
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0",
+    "firebase-admin": "^13.10.0"
+  }
+}

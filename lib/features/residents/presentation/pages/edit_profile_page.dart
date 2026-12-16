@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../mock/residents_mock_data.dart';
-import '../../../../models/residence.dart';
-import '../../data/residence_locator.dart';
 
 class EditProfilePage extends StatefulWidget {
   const EditProfilePage({
@@ -25,10 +23,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
   late final TextEditingController _lastNameController;
   late final TextEditingController _emailController;
   late final TextEditingController _phoneController;
-  late final TextEditingController _residenceController;
-  late final TextEditingController _apartmentController;
-  Residence? _detectedResidence;
-  bool _isDetectingResidence = false;
 
   @override
   void initState() {
@@ -39,32 +33,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
     _lastNameController = TextEditingController(text: widget.resident.lastName);
     _emailController = TextEditingController(text: widget.resident.email);
     _phoneController = TextEditingController(text: widget.resident.phone);
-    _residenceController = TextEditingController(
-      text: widget.resident.residenceName,
-    );
-    _apartmentController = TextEditingController(
-      text: widget.resident.apartmentNumber,
-    );
-    _detectResidence();
-  }
-
-  Future<void> _detectResidence() async {
-    if (!mounted) return;
-    setState(() => _isDetectingResidence = true);
-    Residence? residence;
-    try {
-      residence = await ResidenceLocator.detectNearest();
-    } catch (_) {
-      residence = null;
-    }
-    if (!mounted) return;
-    setState(() {
-      _detectedResidence = residence;
-      _isDetectingResidence = false;
-      if (residence != null) {
-        _residenceController.text = residence.name;
-      }
-    });
   }
 
   @override
@@ -73,8 +41,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
     _lastNameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
-    _residenceController.dispose();
-    _apartmentController.dispose();
     super.dispose();
   }
 
@@ -127,14 +93,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 icon: Icons.mail_outline_rounded,
                 keyboardType: TextInputType.emailAddress,
                 validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Please enter your email.';
-                  }
-                  if (!value.contains('@') || !value.contains('.')) {
-                    return 'Please enter a valid email address.';
-                  }
                   return null;
                 },
+                readOnly: true,
               ),
               const SizedBox(height: 16),
               _buildField(
@@ -145,61 +106,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
                     return 'Please enter a phone number.';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _residenceController,
-                readOnly: true,
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Residence not detected.';
-                  }
-                  return null;
-                },
-                decoration: InputDecoration(
-                  labelText: 'Residence détectée par GPS',
-                  prefixIcon: const Icon(Icons.location_on_outlined),
-                  suffixIcon: _isDetectingResidence
-                      ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : IconButton(
-                          tooltip: 'Détecter la résidence',
-                          onPressed: _detectResidence,
-                          icon: const Icon(Icons.my_location_rounded),
-                        ),
-                  filled: true,
-                  fillColor: Colors.white,
-                ),
-              ),
-              if (_detectedResidence != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Résidence trouvée à proximité (${_detectedResidence!.radius.toInt()} m).',
-                    style: const TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 16),
-              _buildField(
-                controller: _apartmentController,
-                label: 'Apartment',
-                icon: Icons.apartment_outlined,
-                keyboardType: TextInputType.text,
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Please enter your apartment.';
                   }
                   return null;
                 },
@@ -251,11 +157,13 @@ class _EditProfilePageState extends State<EditProfilePage> {
     required IconData icon,
     required TextInputType keyboardType,
     required String? Function(String?) validator,
+    bool readOnly = false,
   }) {
     return TextFormField(
       controller: controller,
       validator: validator,
       keyboardType: keyboardType,
+      readOnly: readOnly,
       textInputAction: TextInputAction.next,
       style: const TextStyle(
         color: AppColors.navy,
@@ -296,13 +204,12 @@ class _EditProfilePageState extends State<EditProfilePage> {
       final updatedResident = widget.resident.copyWith(
         firstName: _firstNameController.text.trim(),
         lastName: _lastNameController.text.trim(),
-        email: _emailController.text.trim(),
         phone: _phoneController.text.trim(),
-        residenceName: _residenceController.text.trim(),
-        residenceAddress:
-            _detectedResidence?.address ?? widget.resident.residenceAddress,
-        city: _detectedResidence?.city ?? widget.resident.city,
-        apartmentNumber: _apartmentController.text.trim(),
+        email: widget.resident.email,
+        residenceName: widget.resident.residenceName,
+        residenceAddress: widget.resident.residenceAddress,
+        city: widget.resident.city,
+        apartmentNumber: widget.resident.apartmentNumber,
       );
       widget.onSave(updatedResident);
       Navigator.of(context).pop(updatedResident);

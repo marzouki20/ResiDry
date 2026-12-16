@@ -1,6 +1,7 @@
 class ResidentProfile {
   const ResidentProfile({
     this.id,
+    this.uid,
     required this.firstName,
     required this.lastName,
     required this.email,
@@ -15,6 +16,7 @@ class ResidentProfile {
   });
 
   final int? id;
+  final String? uid;
   final String firstName;
   final String lastName;
   final String email;
@@ -38,6 +40,7 @@ class ResidentProfile {
 
   ResidentProfile copyWith({
     int? id,
+    String? uid,
     String? firstName,
     String? lastName,
     String? email,
@@ -52,6 +55,7 @@ class ResidentProfile {
   }) {
     return ResidentProfile(
       id: id ?? this.id,
+      uid: uid ?? this.uid,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
       email: email ?? this.email,
@@ -81,6 +85,53 @@ class ResidentProfile {
       'floor': floor,
       'status': status,
     };
+  }
+
+  Map<String, Object?> toFirestoreMap() {
+    return <String, Object?>{
+      'firstName': firstName,
+      'lastName': lastName,
+      'username': fullName,
+      'email': email.trim().toLowerCase(),
+      'phone': phone,
+      'residenceName': residenceName,
+      'residenceAddress': residenceAddress,
+      'city': city,
+      'postalCode': postalCode,
+      'apartmentNumber': apartmentNumber,
+      'floor': floor,
+      'status': status,
+    };
+  }
+
+  Map<String, Object?> toResidentSelfUpdateMap() => {
+    'firstName': firstName,
+    'lastName': lastName,
+    'phone': phone,
+  };
+
+  factory ResidentProfile.fromFirestore(String uid, Map<String, dynamic> data) {
+    final username = data['username'] as String? ?? '';
+    final firstName =
+        data['firstName'] as String? ??
+        (username.trim().split(RegExp(r'\s+')).firstOrNull ?? '');
+    final lastName =
+        data['lastName'] as String? ??
+        (username.trim().split(RegExp(r'\s+')).skip(1).join(' '));
+    return ResidentProfile(
+      uid: uid,
+      firstName: firstName,
+      lastName: lastName,
+      email: data['email'] as String? ?? '',
+      phone: data['phone'] as String? ?? '',
+      residenceName: data['residenceName'] as String? ?? '',
+      residenceAddress: data['residenceAddress'] as String? ?? '',
+      city: data['city'] as String? ?? '',
+      postalCode: data['postalCode'] as String? ?? '',
+      apartmentNumber: data['apartmentNumber'] as String? ?? '',
+      floor: data['floor'] as String? ?? '',
+      status: data['status'] as String? ?? 'Active',
+    );
   }
 
   factory ResidentProfile.fromMap(Map<String, Object?> map) {

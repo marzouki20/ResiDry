@@ -1,0 +1,404 @@
+// PROPOSAL ONLY — wired locally for validation, not deployed.
+// Deploy only after Emulator/rules review and explicit approval.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.role == 'ADMIN';
+    }
+
+    function isSociete(societeId) {
+      return signedIn()
+          && request.auth.token.role == 'SOCIETE'
+          && request.auth.token.societeId == societeId;
+    }
+
+    function isResident() {
+      return signedIn()
+          && (request.auth.token.role == 'RESIDENT'
+              || request.auth.token.role == 'Résident'
+              || (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+                  && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+                      in ['RESIDENT', 'Résident']));
+    }
+
+    function selfResident() {
+      return signedIn()
+          && (isResident() || request.auth.token.role == null)
+          && request.auth.token.role != 'ADMIN'
+          && request.auth.token.role != 'SOCIETE'
+          && request.auth.token.role != 'Livreur';
+    }
+
+    function residentAdmin() {
+      return signedIn()
+          && request.auth.token.role == 'ADMIN'
+          && request.auth.token.residentAdmin == true;
+    }
+
+    function validResidenceFields(data) {
+      return data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 160
+        && data.address is string
+        && data.city is string
+        && data.capacity is int
+        && data.capacity >= 0
+        && data.latitude is number
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && data.longitude is number
+        && data.longitude >= -180
+        && data.longitude <= 180
+        && data.radius is number
+        && data.radius > 0
+        && data.radius <= 100000
+        && (!data.keys().hasAny(['status'])
+            || data.status in ['active', 'inactive'])
+        && (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp)
+        && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function validResidence(data) {
+      return data.keys().hasOnly([
+          'name', 'address', 'city', 'capacity', 'latitude', 'longitude', 'radius',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && validResidenceFields(data);
+    }
+
+    function validResidenceUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'address', 'city', 'capacity', 'latitude', 'longitude', 'radius',
+          'status', 'updatedAt'
+        ])
+        && validResidenceFields(request.resource.data);
+    }
+
+    function validApartment(data) {
+      return data.keys().hasOnly([
+          'residenceId', 'number', 'floor', 'capacity', 'residentIds',
+          'createdAt', 'updatedAt'
+        ])
+        && data.residenceId is string
+        && data.residenceId.size() > 0
+        && exists(/databases/$(database)/documents/residences/$(data.residenceId))
+        && data.number is string
+        && data.number.size() > 0
+        && data.number.size() <= 40
+        && data.floor is string
+        && data.floor.size() <= 40
+        && data.capacity is int
+        && data.capacity >= 1
+        && data.residentIds is list
+        && data.residentIds.size() <= data.capacity
+        && (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp)
+        && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function validApartmentMetadata(data) {
+      return data.keys().hasOnly([
+          'residenceId', 'number', 'floor', 'capacity', 'isAvailable'
+        ])
+        && data.residenceId is string
+        && data.residenceId.size() > 0
+        && data.number is string
+        && data.number.size() > 0
+        && data.number.size() <= 40
+        && data.floor is string
+        && data.floor.size() <= 40
+        && data.capacity is int
+        && data.capacity >= 1
+        && data.isAvailable is bool;
+    }
+
+    match /users/{uid} {
+      // A signed-in account may inspect only its own public profile. Listing
+      // the user directory remains disallowed.
+      allow get: if signedIn()
+        && (request.auth.uid == uid || residentAdmin());
+      allow list: if residentAdmin();
+      // Registration may create a non-privileged public profile exactly once.
+      // The role is limited to the existing public registration roles and can
+      // never be changed by the client afterwards.
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'username', 'normalizedUsername', 'email', 'normalizedEmail',
+          'emailVerified', 'role', 'updatedAt'
+        ])
+        && request.resource.data.username is string
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role in [
+          'RESIDENT', 'Résident', 'Livreur', 'Société de lavage'
+        ]
+        && request.resource.data.updatedAt == request.time;
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'firstName', 'lastName', 'phone', 'updatedAt'
+        ])
+        && request.resource.data.role == resource.data.role;
+      allow update: if residentAdmin()
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'username', 'normalizedUsername', 'email', 'normalizedEmail',
+          'emailVerified', 'firstName', 'lastName', 'phone', 'residenceName',
+          'residenceAddress', 'residenceId', 'apartmentId', 'city', 'postalCode', 'apartmentNumber', 'floor',
+          'status', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    function validMachine(societeId) {
+      return request.resource.data.keys().hasOnly([
+          'societeId', 'name', 'type', 'status', 'cycleProgress',
+          'remainingMinutes', 'temperatureC', 'vibrationLevel',
+          'consumptionKwh', 'iotHealth', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'societeId', 'name', 'type', 'status', 'cycleProgress',
+          'remainingMinutes', 'temperatureC', 'vibrationLevel',
+          'consumptionKwh', 'iotHealth'
+        ])
+        && request.resource.data.societeId == societeId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 3
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.type in ['Lave-linge', 'Sèche-linge', 'Nettoyage Écologique']
+        && request.resource.data.status in ['Disponible', 'En cycle', 'Maintenance', 'Hors service']
+        && request.resource.data.cycleProgress is number
+        && request.resource.data.cycleProgress >= 0
+        && request.resource.data.cycleProgress <= 1
+        && request.resource.data.remainingMinutes is int
+        && request.resource.data.remainingMinutes >= 0
+        && request.resource.data.remainingMinutes <= 1440
+        && request.resource.data.temperatureC is number
+        && request.resource.data.temperatureC >= -40
+        && request.resource.data.temperatureC <= 120
+        && request.resource.data.vibrationLevel is number
+        && request.resource.data.vibrationLevel >= 0
+        && request.resource.data.vibrationLevel <= 100
+        && request.resource.data.consumptionKwh is number
+        && request.resource.data.consumptionKwh >= 0
+        && request.resource.data.consumptionKwh <= 10000
+        && request.resource.data.iotHealth is int
+        && request.resource.data.iotHealth >= 0
+        && request.resource.data.iotHealth <= 100;
+    }
+
+    match /societes/{societeId} {
+      // ADMIN may list/read companies, but company identity is backend-owned.
+      allow get, list: if isAdmin();
+      // Writes remain disabled in this production-rule proposal. The strict
+      // write rules are prepared separately in security/firestore_residences_write.rules.
+      allow create, update, delete: if false;
+
+      match /machines/{machineId} {
+        // ADMIN deliberately has no machine access.
+        allow get, list: if isSociete(societeId);
+        allow create: if isSociete(societeId) && validMachine(societeId);
+        allow update: if isSociete(societeId)
+          && validMachine(societeId)
+          && request.resource.data.societeId == resource.data.societeId
+          && !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny(['societeId', 'createdAt']);
+        allow delete: if isSociete(societeId);
+      }
+    }
+
+    match /residences/{residenceId} {
+      allow get, list: if residentAdmin();
+      allow get, list: if isResident() && resource.data.status == 'active';
+      allow create: if residentAdmin()
+        && validResidence(request.resource.data)
+        && (!request.resource.data.keys().hasAny(['createdAt'])
+            || request.resource.data.createdAt == request.time)
+        && (!request.resource.data.keys().hasAny(['updatedAt'])
+            || request.resource.data.updatedAt == request.time);
+      allow update: if residentAdmin()
+        && validResidenceUpdate()
+        && (!resource.data.keys().hasAny(['createdAt'])
+            || request.resource.data.createdAt == resource.data.createdAt)
+        && (!request.resource.data.keys().hasAny(['updatedAt'])
+            || request.resource.data.updatedAt == request.time);
+      allow delete: if residentAdmin();
+    }
+
+    match /apartments/{apartmentId} {
+      allow get, list: if residentAdmin();
+      // No resident read is allowed here: this document contains residentIds.
+      // A separate public apartment-metadata collection is required before
+      // residents can browse available apartments without a data leak.
+      allow create: if residentAdmin()
+        && validApartment(request.resource.data)
+        && existsAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId))
+        && getAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId)).data.residenceId == request.resource.data.residenceId
+        && getAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId)).data.capacity == request.resource.data.capacity
+        && getAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId)).data.isAvailable == (request.resource.data.residentIds.size() < request.resource.data.capacity);
+      allow update: if residentAdmin()
+        && validApartment(request.resource.data)
+        && request.resource.data.residenceId == resource.data.residenceId
+        && getAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId)).data.residenceId == request.resource.data.residenceId
+        && getAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId)).data.capacity == request.resource.data.capacity
+        && getAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId)).data.isAvailable == (request.resource.data.residentIds.size() < request.resource.data.capacity)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'number', 'floor', 'capacity', 'residentIds', 'updatedAt'
+        ]);
+      allow delete: if residentAdmin()
+        && !existsAfter(/databases/$(database)/documents/apartmentMetadata/$(apartmentId));
+    }
+
+    match /apartmentMetadata/{apartmentId} {
+      allow get, list: if residentAdmin();
+      allow get, list: if isResident()
+        && resource.data.residenceId is string
+        && exists(/databases/$(database)/documents/residences/$(resource.data.residenceId))
+        && get(/databases/$(database)/documents/residences/$(resource.data.residenceId)).data.status == 'active';
+      allow create, update: if residentAdmin()
+        && validApartmentMetadata(request.resource.data)
+        && existsAfter(/databases/$(database)/documents/apartments/$(apartmentId))
+        && getAfter(/databases/$(database)/documents/apartments/$(apartmentId)).data.residenceId == request.resource.data.residenceId
+        && getAfter(/databases/$(database)/documents/apartments/$(apartmentId)).data.capacity == request.resource.data.capacity
+        && request.resource.data.isAvailable == (getAfter(/databases/$(database)/documents/apartments/$(apartmentId)).data.residentIds.size() < request.resource.data.capacity);
+      allow delete: if residentAdmin()
+        && !existsAfter(/databases/$(database)/documents/apartments/$(apartmentId));
+    }
+
+    match /residentAssociationRequests/{uid} {
+      allow get: if (isResident() && request.auth.uid == uid) || residentAdmin();
+      allow list: if residentAdmin();
+      allow create: if isResident()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly([
+          'uid', 'residenceId', 'apartment', 'firstName', 'lastName', 'phone',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.residenceId is string
+        && get(/databases/$(database)/documents/residences/$(request.resource.data.residenceId)).data.status == 'active'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isResident()
+        && request.auth.uid == uid
+        && resource.data.uid == uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'residenceId', 'apartment', 'firstName', 'lastName', 'phone',
+          'updatedAt'
+        ])
+        && get(/databases/$(database)/documents/residences/$(request.resource.data.residenceId)).data.status == 'active';
+      allow update: if residentAdmin()
+        && resource.data.uid == uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /associationRequests/{requestId} {
+      allow get: if residentAdmin()
+        || (isResident() && resource.data.residentUid == request.auth.uid);
+      allow list: if residentAdmin();
+      allow list: if isResident() && resource.data.residentUid == request.auth.uid;
+      allow create: if isResident()
+        && request.resource.data.keys().hasOnly([
+          'residentUid', 'residentName', 'residenceId', 'apartmentId',
+          'status', 'createdAt'
+        ])
+        && request.resource.data.residentUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.residentName is string
+        && request.resource.data.residenceId is string
+        && request.resource.data.apartmentId is string
+        && request.resource.data.createdAt == request.time
+        && exists(/databases/$(database)/documents/residences/$(request.resource.data.residenceId))
+        && get(/databases/$(database)/documents/residences/$(request.resource.data.residenceId)).data.status == 'active'
+        && exists(/databases/$(database)/documents/apartments/$(request.resource.data.apartmentId))
+        && get(/databases/$(database)/documents/apartments/$(request.resource.data.apartmentId)).data.residenceId == request.resource.data.residenceId
+        && get(/databases/$(database)/documents/apartments/$(request.resource.data.apartmentId)).data.residentIds.size()
+            < get(/databases/$(database)/documents/apartments/$(request.resource.data.apartmentId)).data.capacity;
+      allow update: if residentAdmin()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.residentUid == resource.data.residentUid
+        && request.resource.data.residenceId == resource.data.residenceId
+        && request.resource.data.apartmentId == resource.data.apartmentId
+        && exists(/databases/$(database)/documents/residences/$(resource.data.residenceId))
+        && get(/databases/$(database)/documents/residences/$(resource.data.residenceId)).data.status == 'active'
+        && exists(/databases/$(database)/documents/apartments/$(resource.data.apartmentId))
+        && get(/databases/$(database)/documents/apartments/$(resource.data.apartmentId)).data.residenceId == resource.data.residenceId
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'reviewedBy', 'reviewedAt'
+        ])
+        && (request.resource.data.status != 'approved'
+            || getAfter(/databases/$(database)/documents/apartments/$(resource.data.apartmentId))
+                .data.residentIds.hasAny([resource.data.residentUid]));
+      allow delete: if false;
+    }
+
+    match /residentProfiles/{uid} {
+      allow get: if (isResident() && request.auth.uid == uid) || residentAdmin();
+      allow list: if residentAdmin();
+      allow create: if selfResident()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'firstName', 'lastName', 'email', 'phone', 'residenceId',
+          'apartment', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.firstName is string
+        && request.resource.data.lastName is string
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.phone is string
+        && request.resource.data.residenceId == ''
+        && request.resource.data.apartment == ''
+        && request.resource.data.status == 'active'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isResident()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'firstName', 'lastName', 'phone', 'updatedAt'
+        ]);
+      allow update: if residentAdmin()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'firstName', 'lastName', 'phone', 'status', 'updatedAt'
+        ])
+        && request.resource.data.status in ['active', 'inactive'];
+      allow update: if residentAdmin()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.residenceId == getAfter(
+          /databases/$(database)/documents/residentAssociationRequests/$(uid)
+        ).data.residenceId
+        && getAfter(
+          /databases/$(database)/documents/residentAssociationRequests/$(uid)
+        ).data.status == 'approved';
+      allow delete: if false;
+    }
+
+    match /_residentAudit/{auditId} {
+      allow read: if residentAdmin();
+      allow create: if residentAdmin()
+        && request.resource.data.keys().hasOnly([
+          'actorUid', 'targetUid', 'requestId', 'action', 'at'
+        ])
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.at == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

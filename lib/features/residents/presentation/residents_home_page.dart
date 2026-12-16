@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../data/firebase_data_store.dart';
 import '../../../database/database.dart';
 import '../mock/residents_mock_data.dart';
 import 'pages/edit_profile_page.dart';
@@ -11,6 +12,7 @@ import 'pages/notifications_page.dart';
 import 'pages/residence_page.dart';
 import 'pages/resident_profile_page.dart';
 import 'pages/resident_order_page.dart';
+import 'pages/resident_association_page.dart';
 import 'widgets/quick_action_card.dart';
 import 'widgets/request_card.dart';
 import 'widgets/resident_header.dart';
@@ -27,7 +29,20 @@ class ResidentsHomePage extends StatefulWidget {
 
 class _ResidentsHomePageState extends State<ResidentsHomePage> {
   int _selectedIndex = 0;
-  ResidentProfile _resident = demoResidentProfile;
+  int _residentDataVersion = 0;
+  ResidentProfile _resident = const ResidentProfile(
+    firstName: '',
+    lastName: '',
+    email: '',
+    phone: '',
+    residenceName: '',
+    residenceAddress: '',
+    city: '',
+    postalCode: '',
+    apartmentNumber: '',
+    floor: '',
+    status: 'Unknown',
+  );
   final List<LaundryRequest> _laundryRequests = List<LaundryRequest>.from(
     demoLaundryRequests,
   );
@@ -42,20 +57,18 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
   }
 
   Future<void> _loadResident() async {
-    final resident = widget.userEmail == null
-        ? null
-        : await AppDatabase.instance.getResidentByEmail(widget.userEmail!);
-    final residents = resident == null && widget.userEmail == null
-        ? await AppDatabase.instance.listResidents()
-        : const <ResidentProfile>[];
+    ResidentProfile? resident;
+    try {
+      resident = await FirebaseDataStore.getCurrentResidentProfile();
+    } catch (_) {
+      resident = null;
+    }
     if (!mounted) {
       return;
     }
 
     setState(() {
-      _resident =
-          resident ??
-          (residents.isNotEmpty ? residents.first : demoResidentProfile);
+      if (resident != null) _resident = resident;
     });
   }
 
@@ -68,6 +81,7 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
       'Laundry requests',
       'Notifications',
       'Locker assignment',
+      'Association requests',
     ];
 
     return Scaffold(
@@ -189,6 +203,11 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
                       Icons.lock_outline_rounded,
                       'Locker assignment',
                     ),
+                    _drawerItem(
+                      6,
+                      Icons.assignment_outlined,
+                      'Association requests',
+                    ),
                   ],
                 ),
               ),
@@ -205,7 +224,7 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
             onEditProfile: _openEditProfile,
             onDeleteProfile: _deleteResident,
           ),
-          ResidencePage(resident: _resident),
+          ResidencePage(key: ValueKey(_residentDataVersion)),
           LaundryRequestsPage(
             requests: _laundryRequests,
             onRequestSelected: _openRequestDetails,
@@ -215,6 +234,7 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
             onMarkAllAsRead: _markAllAsRead,
           ),
           LockerAssignmentPage(assignment: demoLockerAssignment),
+          ResidentAssociationPage(key: ValueKey(_residentDataVersion)),
         ],
       ),
     );
@@ -496,7 +516,10 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
         textColor: isSelected ? AppColors.navy : AppColors.muted,
         iconColor: isSelected ? AppColors.navy : AppColors.muted,
         onTap: () {
-          setState(() => _selectedIndex = index);
+          setState(() {
+            _selectedIndex = index;
+            if (index == 2 || index == 6) _residentDataVersion++;
+          });
           Navigator.of(context).pop();
         },
       ),
@@ -512,11 +535,27 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
     );
 
     if (updatedResident != null) {
-      final updatedRows = await AppDatabase.instance.updateResident(
-        updatedResident,
-      );
-      if (updatedRows > 0) {
-        setState(() => _resident = updatedResident);
+      try {
+        if (updatedResident.uid != null) {
+          await FirebaseDataStore.updateResidentProfile(updatedResident);
+        } else {
+          final updatedRows = await AppDatabase.instance.updateResident(
+            updatedResident,
+          );
+          if (updatedRows == 0) throw StateError('Profile was not found.');
+        }
+        if (mounted) {
+          setState(() => _resident = updatedResident);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Profile updated successfully.')),
+          );
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not save your profile: $error')),
+          );
+        }
       }
     }
   }

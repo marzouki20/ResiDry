@@ -43,6 +43,9 @@ dependencies:
   firebase_auth: ^6.2.0
   cloud_firestore: ^6.2.0
   firebase_app_check: ^0.4.9
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:
