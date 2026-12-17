@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../data/locker_repository.dart';
+import '../../../delivery_drivers/presentation/admin_driver_verification.dart';
 import '../../../laundry/presentation/laundry_page.dart';
 import '../../../laundry_companies/presentation/societes_lavage_page.dart';
 import '../../../orders/presentation/orders_admin_module.dart';
@@ -60,6 +61,7 @@ class _AdminInterfaceState extends State<AdminInterface> {
       'Sociétés de lavage',
       'Gestion du linge',
       'Gestion des résidents',
+      'Validation des livreurs',
     ];
     return Scaffold(
       appBar: AppBar(
@@ -87,9 +89,9 @@ class _AdminInterfaceState extends State<AdminInterface> {
           ),
           if (widget.onLogout != null)
             IconButton(
-              tooltip: 'Sign out',
-              onPressed: widget.onLogout,
-              icon: const Icon(Icons.logout_rounded),
+              tooltip: 'Déconnexion',
+              onPressed: _confirmLogout,
+              icon: const Icon(Icons.logout_rounded, color: Colors.red),
             ),
           const SizedBox(width: 8),
         ],
@@ -100,12 +102,19 @@ class _AdminInterfaceState extends State<AdminInterface> {
           setState(() => _selectedIndex = index);
           Navigator.of(context).pop();
         },
+        onLogout: widget.onLogout == null
+            ? null
+            : () {
+                Navigator.of(context).pop();
+                _confirmLogout();
+              },
       ),
       body: IndexedStack(
         index: switch (_selectedIndex) {
           9 => 6,
           10 => 7,
           11 => 8,
+          12 => 9,
           >= 5 => 5,
           _ => _selectedIndex,
         },
@@ -125,6 +134,7 @@ class _AdminInterfaceState extends State<AdminInterface> {
           const SocietesLavagePage(),
           const LaundryPage(showAppBar: false),
           const ResidentManagementPage(),
+          const AdminDriverVerificationView(),
         ],
       ),
       floatingActionButton: _selectedIndex == 1
@@ -718,8 +728,46 @@ class _AdminInterfaceState extends State<AdminInterface> {
         icon: Icons.hub_outlined,
         color: AppColors.cyan,
       ),
+      if (widget.onLogout != null) ...[
+        const SizedBox(height: 24),
+        OutlinedButton.icon(
+          onPressed: _confirmLogout,
+          icon: const Icon(Icons.logout_rounded),
+          label: const Text('Se déconnecter'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.red,
+            side: const BorderSide(color: Colors.red),
+            minimumSize: const Size.fromHeight(50),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+        ),
+      ],
     ],
   );
+
+  Future<void> _confirmLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Déconnexion'),
+        content: const Text('Voulez-vous vraiment vous déconnecter ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Se déconnecter'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) widget.onLogout?.call();
+  }
 
   Widget _alertTile(
     String locker,

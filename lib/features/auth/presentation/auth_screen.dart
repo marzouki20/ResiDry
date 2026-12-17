@@ -11,6 +11,7 @@ import '../../residents/presentation/residents_home_page.dart';
 import '../../laundry_companies/presentation/home_page.dart';
 import '../data/auth_session_store.dart';
 import '../data/google_auth_service.dart';
+import '../domain/tunisian_phone.dart';
 import 'auth_page.dart';
 import 'pages/forgot_password_page.dart';
 import 'pages/reset_password_page.dart';
@@ -33,6 +34,7 @@ class _AuthScreenState extends State<AuthScreen> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _verificationCodeController = TextEditingController();
   final _resetPasswordController = TextEditingController();
 
@@ -56,6 +58,7 @@ class _AuthScreenState extends State<AuthScreen> {
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
+    _phoneController.dispose();
     _verificationCodeController.dispose();
     _resetPasswordController.dispose();
     super.dispose();
@@ -143,6 +146,7 @@ class _AuthScreenState extends State<AuthScreen> {
           nameController: _nameController,
           emailController: _emailController,
           passwordController: _passwordController,
+          phoneController: _phoneController,
           selectedRole: _selectedRole,
           onRoleChanged: (role) => setState(() => _selectedRole = role),
           onSignUp: _signUp,
@@ -190,6 +194,8 @@ class _AuthScreenState extends State<AuthScreen> {
       _showMessage('Your password must be at least 6 characters.');
       return;
     }
+    final phone = _driverPhoneOrNull();
+    if (_selectedRole == 'Livreur' && phone == null) return;
     if (!_acceptedTerms) {
       _showMessage('Please accept the terms to create an account.');
       return;
@@ -211,6 +217,7 @@ class _AuthScreenState extends State<AuthScreen> {
         name: name,
         email: email,
         role: _selectedRole,
+        phone: phone,
       );
       await _updateRememberedSession(email, _rememberMe);
       if (mounted) {
@@ -219,6 +226,18 @@ class _AuthScreenState extends State<AuthScreen> {
     } on FirebaseAuthException catch (error) {
       if (mounted) {
         _showMessage(error.message ?? 'Could not create the account.');
+      }
+    } on FirebaseException catch (error) {
+      // The account exists in Firebase Auth but its profile (role, phone)
+      // could not be saved in Firestore `users`.
+      debugPrint('Profile not saved: ${error.code} ${error.message}');
+      if (mounted) {
+        _showMessage(
+          error.code == 'permission-denied'
+              ? 'Compte créé, mais Firebase a refusé d’enregistrer le profil '
+                    '(règles Firestore de « users »). Contactez l’administrateur.'
+              : 'Profil non enregistré (${error.code}). Réessayez.',
+        );
       }
     } finally {
       if (mounted) {
@@ -311,6 +330,14 @@ class _AuthScreenState extends State<AuthScreen> {
       _showMessage('Please accept the terms to create an account.');
       return;
     }
+    final signUpPhone = _page == AuthPage.signUp && _selectedRole == 'Livreur'
+        ? _driverPhoneOrNull()
+        : null;
+    if (_page == AuthPage.signUp &&
+        _selectedRole == 'Livreur' &&
+        signUpPhone == null) {
+      return;
+    }
 
     final pageAtStart = _page;
     final roleAtStart = _selectedRole;
@@ -358,6 +385,7 @@ class _AuthScreenState extends State<AuthScreen> {
         name: name,
         email: email,
         role: role,
+        phone: role == 'Livreur' ? signUpPhone : null,
       );
 
       await _updateRememberedSession(
@@ -427,7 +455,11 @@ class _AuthScreenState extends State<AuthScreen> {
         : role == 'Administrateur'
         ? AdminInterface(userName: name, onLogout: onLogout)
         : role == 'Résident'
-        ? ResidentsHomePage(userName: name, userEmail: email)
+        ? ResidentsHomePage(
+            userName: name,
+            userEmail: email,
+            onLogout: onLogout,
+          )
         : LaundryCompanyHomePage(
             userName: name,
             userRole: role,
@@ -484,6 +516,17 @@ class _AuthScreenState extends State<AuthScreen> {
   }) {
     final role = profile?['role'];
     return role is String && role.trim().isNotEmpty ? role : fallback;
+  }
+
+  /// The driver's phone in `+216XXXXXXXX` form, or null after showing
+  /// why it is not valid.
+  String? _driverPhoneOrNull() {
+    final error = TunisianPhone.validate(_phoneController.text);
+    if (error != null) {
+      _showMessage(error);
+      return null;
+    }
+    return TunisianPhone.toE164(_phoneController.text);
   }
 
   bool _isValidEmail(String email) {

@@ -10,11 +10,13 @@ class ResidentProfilePage extends StatelessWidget {
     required this.resident,
     required this.onEditProfile,
     required this.onDeleteProfile,
+    this.onLogout,
   });
 
   final ResidentProfile resident;
   final VoidCallback onEditProfile;
   final VoidCallback onDeleteProfile;
+  final VoidCallback? onLogout;
 
   @override
   Widget build(BuildContext context) {
@@ -91,6 +93,21 @@ class ResidentProfilePage extends StatelessWidget {
             ),
           ),
         ),
+        if (onLogout != null) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              onPressed: onLogout,
+              icon: const Icon(Icons.logout_rounded),
+              label: const Text('Log out'),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.navy,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
         GridView.count(
           crossAxisCount: MediaQuery.sizeOf(context).width < 400 ? 1 : 2,
