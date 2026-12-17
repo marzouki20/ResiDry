@@ -16,10 +16,16 @@ import 'widgets/request_card.dart';
 import 'widgets/resident_header.dart';
 
 class ResidentsHomePage extends StatefulWidget {
-  const ResidentsHomePage({super.key, this.userName, this.userEmail});
+  const ResidentsHomePage({
+    super.key,
+    this.userName,
+    this.userEmail,
+    this.onLogout,
+  });
 
   final String? userName;
   final String? userEmail;
+  final VoidCallback? onLogout;
 
   @override
   State<ResidentsHomePage> createState() => _ResidentsHomePageState();
@@ -96,6 +102,12 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
             onPressed: () => setState(() => _selectedIndex = 4),
             icon: const Icon(Icons.notifications_none_rounded),
           ),
+          if (widget.onLogout != null)
+            IconButton(
+              tooltip: 'Log out',
+              onPressed: _confirmLogout,
+              icon: const Icon(Icons.logout_rounded, color: Colors.red),
+            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -194,6 +206,32 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
                   ],
                 ),
               ),
+              if (widget.onLogout != null) ...[
+                const Divider(height: 1, color: AppColors.line),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    leading: const Icon(
+                      Icons.logout_rounded,
+                      color: Colors.red,
+                    ),
+                    title: const Text(
+                      'Log out',
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      _confirmLogout();
+                    },
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -206,6 +244,7 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
             resident: _resident,
             onEditProfile: _openEditProfile,
             onDeleteProfile: _deleteResident,
+            onLogout: widget.onLogout == null ? null : _confirmLogout,
           ),
           ResidencePage(resident: _resident),
           LaundryRequestsPage(
@@ -220,6 +259,28 @@ class _ResidentsHomePageState extends State<ResidentsHomePage> {
         ],
       ),
     );
+  }
+
+  Future<void> _confirmLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Log out'),
+        content: const Text('Are you sure you want to log out?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Log out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) widget.onLogout?.call();
   }
 
   Widget _dashboardPage() {

@@ -13,17 +13,21 @@ class AdminDriverManagementView extends StatefulWidget {
       _AdminDriverManagementViewState();
 }
 
-class _AdminDriverManagementViewState
-    extends State<AdminDriverManagementView> {
-  final List<DeliveryDriver> _drivers = List<DeliveryDriver>.of(demoDeliveryDrivers);
-  final List<DeliveryOrder> _orders = List<DeliveryOrder>.of(demoDeliveryOrders);
+class _AdminDriverManagementViewState extends State<AdminDriverManagementView> {
+  final List<DeliveryDriver> _drivers = List<DeliveryDriver>.of(
+    demoDeliveryDrivers,
+  );
+  final List<DeliveryOrder> _orders = List<DeliveryOrder>.of(
+    demoDeliveryOrders,
+  );
   String _filter = 'Tous';
   String _searchQuery = '';
 
   @override
   Widget build(BuildContext context) {
-    final activeDrivers =
-        _drivers.where((d) => d.status == 'En service' || d.status == 'En livraison').length;
+    final activeDrivers = _drivers
+        .where((d) => d.status == 'En service' || d.status == 'En livraison')
+        .length;
 
     final filteredDrivers = _drivers.where((d) {
       final matchesQuery =
@@ -75,7 +79,8 @@ class _AdminDriverManagementViewState
             ),
             MetricCard(
               label: 'Missions livrées',
-              value: '${_orders.where((o) => o.status == 'Livré' || o.status == 'Déposé au casier').length}',
+              value:
+                  '${_orders.where((o) => o.status == 'Livré' || o.status == 'Déposé au casier').length}',
               icon: Icons.task_alt_rounded,
               color: AppColors.cyan,
             ),
@@ -105,7 +110,12 @@ class _AdminDriverManagementViewState
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final f in ['Tous', 'En service', 'En livraison', 'Hors service'])
+              for (final f in [
+                'Tous',
+                'En service',
+                'En livraison',
+                'Hors service',
+              ])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -187,15 +197,9 @@ class _AdminDriverManagementViewState
             const Divider(height: 20, color: AppColors.line),
             Row(
               children: [
-                Expanded(
-                  child: _miniInfo('Véhicule', driver.vehicleType),
-                ),
-                Expanded(
-                  child: _miniInfo('Téléphone', driver.phone),
-                ),
-                Expanded(
-                  child: _miniInfo('Note', '${driver.rating} ⭐'),
-                ),
+                Expanded(child: _miniInfo('Véhicule', driver.vehicleType)),
+                Expanded(child: _miniInfo('Téléphone', driver.phone)),
+                Expanded(child: _miniInfo('Note', '${driver.rating} ⭐')),
               ],
             ),
             const SizedBox(height: 12),
@@ -221,22 +225,22 @@ class _AdminDriverManagementViewState
   }
 
   Widget _miniInfo(String label, String value) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 10)),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.navy,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 10)),
+      const SizedBox(height: 2),
+      Text(
+        value,
+        style: const TextStyle(
+          color: AppColors.navy,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ],
+  );
 
   void _assignOrderDialog(DeliveryDriver driver) {
     showDialog<void>(
@@ -256,7 +260,9 @@ class _AdminDriverManagementViewState
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('Commande ${order.id} assignée à ${driver.name}'),
+                        content: Text(
+                          'Commande ${order.id} assignée à ${driver.name}',
+                        ),
                       ),
                     );
                   },

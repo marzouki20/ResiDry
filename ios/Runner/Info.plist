@@ -2,8 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>ResiDry utilise l’appareil photo pour photographier vos documents de livreur (pièce d’identité, permis, carte grise) et votre selfie de vérification.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>ResiDry accède à vos photos pour que vous puissiez choisir les images de vos documents de livreur.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>ResiDry utilise votre position pour identifier votre résidence.</string>
+	<string>ResiDry utilise votre position pour identifier votre résidence et, pour les livreurs, définir la zone de livraison.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Pendant vos livraisons (« En service »), ResiDry partage votre position même écran éteint pour suivre la tournée.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

@@ -7,10 +7,12 @@ class AdminNavigationBar extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onDestinationSelected,
+    this.onLogout,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
+  final VoidCallback? onLogout;
 
   @override
   Widget build(BuildContext context) => Drawer(
@@ -153,6 +155,12 @@ class AdminNavigationBar extends StatelessWidget {
                   Icons.warning_rounded,
                   'Alertes commandes',
                 ),
+                _destination(
+                  12,
+                  Icons.verified_user_outlined,
+                  Icons.verified_user_rounded,
+                  'Validation des livreurs',
+                ),
                 const Padding(
                   padding: EdgeInsets.fromLTRB(12, 18, 12, 8),
                   child: Text(
@@ -210,6 +218,26 @@ class AdminNavigationBar extends StatelessWidget {
               ],
             ),
           ),
+          if (onLogout != null) ...[
+            const Divider(height: 1, color: AppColors.line),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                leading: const Icon(Icons.logout_rounded, color: Colors.red),
+                title: const Text(
+                  'Déconnexion',
+                  style: TextStyle(
+                    color: Colors.red,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onTap: onLogout,
+              ),
+            ),
+          ],
         ],
       ),
     ),

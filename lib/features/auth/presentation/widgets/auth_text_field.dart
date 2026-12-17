@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/theme/app_theme.dart';
 
@@ -13,6 +14,10 @@ class AuthTextField extends StatelessWidget {
     this.suffix,
     this.textCapitalization = TextCapitalization.none,
     this.controller,
+    this.inputFormatters,
+    this.prefixText,
+    this.helperText,
+    this.fieldKey,
   });
 
   final String label;
@@ -23,6 +28,10 @@ class AuthTextField extends StatelessWidget {
   final Widget? suffix;
   final TextCapitalization textCapitalization;
   final TextEditingController? controller;
+  final List<TextInputFormatter>? inputFormatters;
+  final String? prefixText;
+  final String? helperText;
+  final Key? fieldKey;
 
   @override
   Widget build(BuildContext context) {
@@ -39,18 +48,25 @@ class AuthTextField extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         TextField(
+          key: fieldKey,
           controller: controller,
+          inputFormatters: inputFormatters,
           keyboardType: keyboardType,
           obscureText: obscureText,
           textCapitalization: textCapitalization,
           style: const TextStyle(color: AppColors.ink, fontSize: 14),
           decoration: InputDecoration(
             hintText: hint,
-            hintStyle: const TextStyle(
-              color: AppColors.muted,
-              fontSize: 14,
-            ),
+            hintStyle: const TextStyle(color: AppColors.muted, fontSize: 14),
             prefixIcon: Icon(icon, size: 20, color: AppColors.muted),
+            prefixText: prefixText,
+            prefixStyle: const TextStyle(
+              color: AppColors.ink,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+            helperText: helperText,
+            helperMaxLines: 2,
             suffixIcon: suffix,
             filled: true,
             fillColor: Colors.white,

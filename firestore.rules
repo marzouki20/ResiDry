@@ -1,0 +1,191 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Administrators are created by hand: sign-up cannot choose this role.
+    function isAdmin() {
+      return request.auth != null &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid))
+          .data.role == 'Administrateur';
+    }
+
+    match /users/{userId} {
+      allow create: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.role in [
+                      'Résident',
+                      'Livreur',
+                      'Société de lavage'
+                    ];
+
+      allow read: if request.auth != null
+                  && request.auth.uid == userId;
+
+      allow update: if request.auth != null
+                     && request.auth.uid == userId
+                     && request.resource.data.role == resource.data.role;
+
+      allow delete: if false;
+    }
+
+    match /drivers/{uid} {
+      allow read: if request.auth != null
+                  && (request.auth.uid == uid || isAdmin());
+
+      // A driver can only send their application as pending:
+      // only an administrator can approve or reject it.
+      allow create, update: if isAdmin() || (
+                    request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.verification.status == 'pending'
+                    && request.resource.data.status == 'pending_verification'
+                    && request.resource.data.available == false
+                  );
+
+      // An active driver may ask to change zone (or cancel the request):
+      // only that request changes, and only an administrator approves it
+      // and copies it to service_zone.
+      allow update: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['zone_change_request', 'updated_at'])
+                    && (!('zone_change_request' in request.resource.data)
+                        || request.resource.data.zone_change_request.status == 'pending');
+
+      // Live GPS while « En service »: the driver only writes `location`
+      // (GeoPoint + updated_at), nothing else of their profile.
+      allow update: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['location'])
+                    && request.resource.data.location.geopoint is latlng;
+
+      // Contract issued at approval: the driver signs it once. Only the
+      // contract changes, and a signed contract can never be re-signed.
+      allow update: if request.auth != null
+                    && request.auth.uid == uid
+                    && resource.data.status == 'active'
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['contract', 'updated_at'])
+                    && request.resource.data.contract.status == 'signed'
+                    && request.resource.data.contract.fingerprint is string
+                    && !(('contract' in resource.data)
+                         && resource.data.contract.status == 'signed');
+
+      allow delete: if false;
+
+      // GPS history for route analysis: the driver appends points, nobody
+      // edits them; administrators read them.
+      match /positions/{positionId} {
+        allow read: if request.auth != null
+                    && (request.auth.uid == uid || isAdmin());
+
+        allow create: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.lat is number
+                    && request.resource.data.lng is number
+                    && request.resource.data.timestamp is timestamp;
+
+        allow update, delete: if false;
+      }
+
+      // Document photos (compressed JPEG, under 1 MB).
+      match /documents/{documentKey} {
+        allow read: if request.auth != null
+                    && (request.auth.uid == uid || isAdmin());
+
+        allow create, update: if request.auth != null
+                    && request.auth.uid == uid
+                    && request.resource.data.content_type == 'image/jpeg'
+                    && request.resource.data.size < 950000;
+
+        allow delete: if false;
+      }
+    }
+
+    // Missions: a driver reads and updates only their own. Dispatch
+    // (administrators) creates them.
+    match /missions/{missionId} {
+      function isOwner(data) {
+        return request.auth != null && data.driver_id == request.auth.uid;
+      }
+
+      function validStatus(status) {
+        return status in ['assignee', 'acceptee', 'en_route', 'arrivee',
+                          'terminee', 'annulee'];
+      }
+
+      // Also covers list queries: they must filter on driver_id == uid.
+      allow read: if isAdmin() || isOwner(resource.data);
+
+      // Debug screen: a driver may create test missions for themselves only.
+      allow create: if isAdmin() || (
+                    isOwner(request.resource.data)
+                    && request.resource.data.is_test == true
+                    && request.resource.data.status == 'assignee'
+                  );
+
+      // The driver only moves the status forward (or cancels) and the
+      // timestamps that go with it; driver, locker and times are locked.
+      // Cancelling needs a reason.
+      allow update: if isAdmin() || (
+                    isOwner(resource.data)
+                    && isOwner(request.resource.data)
+                    && !(resource.data.status in ['terminee', 'annulee'])
+                    && validStatus(request.resource.data.status)
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['status', 'accepted_at', 'started_at',
+                                   'arrived_at', 'completed_at',
+                                   'cancelled_at', 'cancel_reason',
+                                   'updated_at'])
+                    && (request.resource.data.status != 'annulee'
+                        || (request.resource.data.cancel_reason is string
+                            && request.resource.data.cancel_reason.size() > 0))
+                  );
+
+      allow delete: if isAdmin();
+    }
+
+    // Incidents: a driver reports problems on their own missions and
+    // reads only theirs; administrators follow them up (status).
+    match /incidents/{incidentId} {
+      allow read: if isAdmin() || (
+                    request.auth != null
+                    && resource.data.driver_id == request.auth.uid
+                  );
+
+      allow create: if request.auth != null
+                    && request.resource.data.driver_id == request.auth.uid
+                    && request.resource.data.status == 'signale'
+                    && request.resource.data.type in ['casier_bloque',
+                         'resident_absent', 'linge_endommage',
+                         'vehicule_panne', 'autre']
+                    && request.resource.data.description is string
+                    && request.resource.data.description.size() > 0
+                    && request.resource.data.description.size() <= 500
+                    && get(/databases/$(database)/documents/missions/$(request.resource.data.mission_id))
+                         .data.driver_id == request.auth.uid;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // Incident photos while Firebase Storage is not enabled: one
+    // compressed JPEG (< 950 KB) per incident, written once by the driver,
+    // read by that driver and administrators.
+    match /incident_photos/{incidentId} {
+      allow read: if isAdmin() || (
+                    request.auth != null
+                    && resource.data.driver_id == request.auth.uid
+                  );
+
+      allow create: if request.auth != null
+                    && request.resource.data.driver_id == request.auth.uid
+                    && request.resource.data.incident_id == incidentId
+                    && request.resource.data.content_type == 'image/jpeg'
+                    && request.resource.data.size < 950000;
+
+      allow update, delete: if false;
+    }
+  }
+}

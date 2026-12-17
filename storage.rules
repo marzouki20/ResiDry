@@ -1,0 +1,42 @@
+rules_version = '2';
+
+// Firebase Storage rules for ResiDry.
+// Deploy with: firebase deploy --only storage
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      return request.auth != null &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid))
+          .data.role == 'Administrateur';
+    }
+
+    // Driver identity and vehicle documents: written only by the driver,
+    // read only by that driver and administrators.
+    match /driver_documents/{uid}/{fileName} {
+      allow read: if request.auth != null &&
+        (request.auth.uid == uid || isAdmin());
+
+      allow create, update: if request.auth != null &&
+        request.auth.uid == uid &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+
+      allow delete: if false;
+    }
+
+    // Incident photos: taken by the driver, seen by that driver and
+    // administrators. JPEG under 8 MB, never replaced or deleted.
+    match /incidents/{uid}/{fileName} {
+      allow read: if request.auth != null &&
+        (request.auth.uid == uid || isAdmin());
+
+      allow create: if request.auth != null &&
+        request.auth.uid == uid &&
+        request.resource.size < 8 * 1024 * 1024 &&
+        request.resource.contentType == 'image/jpeg';
+
+      allow update, delete: if false;
+    }
+  }
+}

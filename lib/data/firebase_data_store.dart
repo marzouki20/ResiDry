@@ -14,6 +14,7 @@ class FirebaseDataStore {
     required String name,
     required String email,
     required String role,
+    String? phone,
   }) {
     return _firestore.collection('users').doc(user.uid).set({
       'username': name.trim(),
@@ -22,6 +23,7 @@ class FirebaseDataStore {
       'normalizedEmail': email.trim().toUpperCase(),
       'emailVerified': user.emailVerified,
       'role': role,
+      'phone': ?phone,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }
