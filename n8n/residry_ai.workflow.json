@@ -1,0 +1,499 @@
+{
+  "id": "ResiDryAI0000001",
+  "name": "ResiDry IA – livreurs",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "residry-ai",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Appel de l'app",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ce9b11fc-5fab-40bb-83f3-8fc0e6f786ac"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ResiDry AI: checks the app's secret and builds the Gemini request for\n// the asked task. Only what the AI needs is sent: no names, no ID card.\nconst SECRET = 'CHANGE_ME';\n// Free Gemini models; the first is the default (fast and reliable).\nconst MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest'];\n\nconst item = $input.first().json;\nconst headers = item.headers || {};\nconst body = item.body || {};\n// Model: the default, or one of the allowed ones for testing.\nconst MODEL = MODELS.includes(body.model) ? body.model : MODELS[0];\nif (headers['x-residry-key'] !== SECRET) {\n  return [{ json: { authorized: false } }];\n}\n\nconst task = body.task || 'incident';\nconst TYPES = ['casier_bloque', 'resident_absent', 'linge_endommage',\n               'vehicule_panne', 'autre'];\n\nlet prompt;\nlet schema;\nconst parts = [];\n\nif (task === 'incident') {\n  const text = String(body.description || '').slice(0, 1000);\n  prompt = [\n    \"Tu es l'assistant des livreurs de ResiDry, un service de pressing pour\",\n    \"résidences : le livreur collecte le linge sale dans des casiers connectés\",\n    \"et l'apporte à une société de lavage (blanchisserie), puis rapporte le\",\n    \"linge propre. Un livreur signale un incident pendant une mission.\",\n    \"\",\n    `Type de mission : ${body.mission_type || 'inconnu'}`,\n    `Type choisi par le livreur : ${body.type_hint || 'aucun'}`,\n    `Description du livreur : \"${text}\"`,\n    body.has_photo ? \"Une photo prise par le livreur est jointe.\" : \"Pas de photo.\",\n    \"\",\n    \"Réponds en français, en JSON :\",\n    \"- type : la catégorie la plus juste parmi \" + TYPES.join(', ') + \".\",\n    \"- description : la description réécrite, claire et professionnelle,\",\n    \"  2 phrases maximum, sans inventer de faits.\",\n    \"- severity : faible, moyenne, haute ou critique (critique = linge perdu,\",\n    \"  danger, ou mission impossible).\",\n    \"- actions : 2 ou 3 actions concrètes et courtes pour le livreur maintenant.\",\n    \"- photo_summary : ce que montre la photo en une phrase (vide sans photo).\",\n    \"- photo_matches : la photo correspond-elle au problème (true sans photo).\",\n    \"- confidence : ta confiance entre 0 et 1.\",\n  ].join('\\n');\n  schema = {\n    type: 'OBJECT',\n    properties: {\n      type: { type: 'STRING', enum: TYPES },\n      description: { type: 'STRING' },\n      severity: { type: 'STRING', enum: ['faible', 'moyenne', 'haute', 'critique'] },\n      actions: { type: 'ARRAY', items: { type: 'STRING' } },\n      photo_summary: { type: 'STRING' },\n      photo_matches: { type: 'BOOLEAN' },\n      confidence: { type: 'NUMBER' },\n    },\n    required: ['type', 'description', 'severity', 'actions', 'photo_matches',\n               'confidence'],\n  };\n  if (body.photo_base64) {\n    parts.push({ inline_data: { mime_type: 'image/jpeg', data: body.photo_base64 } });\n  }\n} else if (task === 'tour') {\n  // Tour of the day: the order is computed in « Optimiser la tournée »\n  // from real road times (OSRM); Gemini only explains it.\n  const num = (v) => typeof v === 'number' && isFinite(v);\n  const start = body.start || {};\n  const stops = (Array.isArray(body.stops) ? body.stops : [])\n      .filter((s) => s && num(s.lat) && num(s.lng))\n      .slice(0, 12)\n      .map((s) => ({\n        id: String(s.id),\n        kind: s.kind === 'livraison' ? 'livraison' : 'collecte',\n        step: s.step === 'laundry' ? 'laundry' : 'residence',\n        place: String(s.place || '').slice(0, 80),\n        priority: ['normale', 'haute', 'urgente'].includes(s.priority)\n            ? s.priority : 'normale',\n        start: String(s.start || '00:00'),\n        end: String(s.end || '23:59'),\n        lat: s.lat,\n        lng: s.lng,\n      }));\n  const profile = body.profile === 'bike' ? 'bike' : 'car';\n  const points = [start, ...stops];\n  const valid = num(start.lat) && num(start.lng) && stops.length > 0;\n  return [{\n    json: {\n      authorized: true,\n      task,\n      model: MODEL,\n      tour: {\n        valid,\n        profile,\n        now: String(body.now || '08:00'),\n        start: valid ? { lat: start.lat, lng: start.lng } : null,\n        stops,\n      },\n      table_url: 'https://routing.openstreetmap.de/'\n          + (profile === 'bike' ? 'routed-bike' : 'routed-car')\n          + '/table/v1/driving/'\n          + (valid ? points.map((p) => `${p.lng},${p.lat}`).join(';')\n                   : '10.18,36.80;10.19,36.81')\n          + '?annotations=duration,distance',\n    },\n  }];\n} else if (task === 'documents') {\n  // Pre-check of the carte grise: Gemini only READS the document; the\n  // comparison with what the driver typed is done in « Lire la réponse ».\n  const images = (Array.isArray(body.photos) ? body.photos : []).slice(0, 2);\n  prompt = [\n    \"Tu vérifies une carte grise tunisienne (certificat d'immatriculation)\",\n    \"pour ResiDry, un service de pressing dont les livreurs transportent du\",\n    \"linge. Les photos jointes sont le recto puis le verso.\",\n    \"\",\n    \"Lis UNIQUEMENT ce qui est écrit, sans rien deviner :\",\n    \"- is_registration : les photos montrent-elles bien une carte grise ?\",\n    \"- readable : les valeurs utiles sont-elles lisibles ?\",\n    \"- quality_issues : problèmes de photo parmi floue, sombre, reflet,\",\n    \"  coupee, photocopie, ecran (photo d'un écran). Liste vide si aucun.\",\n    \"- plate : le numéro d'immatriculation tel qu'écrit (ex. 245 TU 1234),\",\n    \"  ou chaîne vide s'il est illisible.\",\n    \"- ptac_kg : le poids total autorisé en charge (PTAC, « poids total en\",\n    \"  charge », P.T.A.C.) en kg, ou 0 s'il est illisible.\",\n    \"- empty_weight_kg : le poids à vide en kg, ou 0 s'il est illisible.\",\n    \"- vehicle_category : voiture_particuliere, camionnette, camion, moto,\",\n    \"  autre ou inconnu (d'après le genre : VP, CTTE, utilitaire…).\",\n    \"- notes : une phrase en français sur ce qui gêne la lecture (vide sinon).\",\n    \"- confidence : ta confiance entre 0 et 1.\",\n    \"Ne recopie PAS le nom, l'adresse ni le numéro de CIN du propriétaire.\",\n  ].join('\\n');\n  schema = {\n    type: 'OBJECT',\n    properties: {\n      is_registration: { type: 'BOOLEAN' },\n      readable: { type: 'BOOLEAN' },\n      quality_issues: { type: 'ARRAY', items: { type: 'STRING', enum:\n          ['floue', 'sombre', 'reflet', 'coupee', 'photocopie', 'ecran'] } },\n      plate: { type: 'STRING' },\n      ptac_kg: { type: 'NUMBER' },\n      empty_weight_kg: { type: 'NUMBER' },\n      vehicle_category: { type: 'STRING', enum: ['voiture_particuliere',\n          'camionnette', 'camion', 'moto', 'autre', 'inconnu'] },\n      notes: { type: 'STRING' },\n      confidence: { type: 'NUMBER' },\n    },\n    required: ['is_registration', 'readable', 'quality_issues', 'plate',\n               'ptac_kg', 'empty_weight_kg', 'vehicle_category', 'confidence'],\n  };\n  for (const photo of images) {\n    if (typeof photo === 'string' && photo.length > 0) {\n      parts.push({ inline_data: { mime_type: 'image/jpeg', data: photo } });\n    }\n  }\n  if (parts.length === 0) {\n    return [{ json: { authorized: true, unknown: 'documents sans photo' } }];\n  }\n} else if (task === 'ping') {\n  prompt = 'Réponds {\"ok\": true}.';\n  schema = { type: 'OBJECT', properties: { ok: { type: 'BOOLEAN' } }, required: ['ok'] };\n} else {\n  return [{ json: { authorized: true, unknown: task } }];\n}\n\nparts.unshift({ text: prompt });\nreturn [{\n  json: {\n    authorized: true,\n    task,\n    model: MODEL,\n    fallback: MODELS.find((m) => m !== MODEL),\n    declared: task === 'documents' ? (body.declared || {}) : undefined,\n    request: {\n      contents: [{ role: 'user', parts }],\n      generationConfig: {\n        temperature: 0.2,\n        responseMimeType: 'application/json',\n        responseSchema: schema,\n      },\n    },\n  },\n}];"
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000002",
+      "name": "Préparer la demande",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0ffee00-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.authorized && !$json.unknown }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000003",
+      "name": "Clé valide ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.model }}:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000004",
+      "name": "Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "gxHe9amJDXAUG8M8",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0ffee00-0000-4000-8000-000000000002",
+              "leftValue": "={{ !!$json.error && !!$('Préparer la demande').first().json.fallback }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000008",
+      "name": "Gemini surchargé ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Préparer la demande').first().json.fallback }}:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Préparer la demande').first().json.request) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000009",
+      "name": "Gemini (modèle de secours)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -220
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "gxHe9amJDXAUG8M8",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns Gemini's answer into { ok, result } for the app.\nconst r = $input.first().json;\nif (r.error) {\n  const message = typeof r.error === 'string'\n      ? r.error : (r.error.message || JSON.stringify(r.error));\n  const busy = /unavailable|overloaded|503|429|quota|exhausted|timed? ?out/i\n      .test(message);\n  return [{ json: { ok: false, error: busy\n      ? 'Gemini est surchargé en ce moment. Réessayez dans quelques secondes.'\n      : message.slice(0, 300) } }];\n}\nconst text = (r.candidates?.[0]?.content?.parts || [])\n    .map((p) => p.text || '').join('');\nlet parsed;\ntry {\n  parsed = JSON.parse(text);\n} catch (e) {\n  return [{ json: { ok: false, error: 'Réponse IA illisible' } }];\n}\nconst prep = $('Préparer la demande').first().json;\nif (prep.task !== 'documents') {\n  return [{ json: { ok: true, task: prep.task, result: parsed } }];\n}\n\n// ---- Carte grise: compare what Gemini read with what the driver typed.\nconst d = prep.declared || {};\nconst num = (v) => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v) : null);\nconst digits = (s) => String(s || '').replace(/\\D+/g, ' ').trim();\nconst ALLOWANCE = num(d.driver_allowance_kg) || 75;\nconst read = {\n  plate: String(parsed.plate || '').trim(),\n  ptac_kg: num(parsed.ptac_kg),\n  empty_weight_kg: num(parsed.empty_weight_kg),\n};\nconst checks = [];\nfunction weight(field, label, declared, value) {\n  if (value == null) {\n    checks.push({ field, label, declared, read: null, status: 'illisible',\n                  message: `${label} illisible sur la photo.` });\n  } else if (declared == null) {\n    checks.push({ field, label, declared, read: value, status: 'different',\n                  message: `${label} non renseigné (lu : ${value} kg).` });\n  } else {\n    const ok = Math.abs(declared - value) <= Math.max(10, value * 0.02);\n    checks.push({ field, label, declared, read: value,\n                  status: ok ? 'ok' : 'different',\n                  message: ok ? `${label} conforme (${value} kg).`\n                      : `${label} saisi ${declared} kg, lu ${value} kg.` });\n  }\n}\n// Plate: compare the number groups (the « TU » / « تونس » part may differ).\nif (!read.plate) {\n  checks.push({ field: 'plate', label: 'Immatriculation', declared: d.plate || null,\n                read: null, status: 'illisible',\n                message: 'Immatriculation illisible sur la photo.' });\n} else {\n  const ok = digits(read.plate) !== '' && digits(read.plate) === digits(d.plate);\n  checks.push({ field: 'plate', label: 'Immatriculation', declared: d.plate || null,\n                read: read.plate, status: ok ? 'ok' : 'different',\n                message: ok ? 'Immatriculation conforme.'\n                    : `Immatriculation saisie « ${d.plate || '—'} », lue « ${read.plate} ».` });\n}\nweight('ptac', 'PTAC', num(d.ptac_kg), read.ptac_kg);\nweight('empty_weight', 'Poids à vide', num(d.empty_weight_kg), read.empty_weight_kg);\n\n// Load allowed by the carte grise as READ, against the declared load.\nlet payload = null;\nif (read.ptac_kg != null && read.empty_weight_kg != null\n    && read.ptac_kg > read.empty_weight_kg) {\n  payload = read.ptac_kg - read.empty_weight_kg - ALLOWANCE;\n}\nconst capacity = num(d.capacity_kg);\nif (payload == null) {\n  checks.push({ field: 'capacity', label: 'Charge', declared: capacity, read: null,\n                status: 'illisible',\n                message: 'Charge autorisée impossible à calculer depuis la photo.' });\n} else {\n  const ok = capacity != null && capacity <= payload;\n  checks.push({ field: 'capacity', label: 'Charge', declared: capacity, read: payload,\n                status: ok ? 'ok' : 'different',\n                message: ok ? `Charge déclarée ${capacity} kg ≤ ${payload} kg autorisés.`\n                    : `Charge déclarée ${capacity ?? '—'} kg > ${Math.max(payload, 0)} kg autorisés par la carte grise.` });\n}\n\n// Vehicle type against the « genre » of the carte grise.\nconst cat = parsed.vehicle_category || 'inconnu';\nconst expected = d.vehicle === 'van' ? ['camionnette', 'camion'] : ['voiture_particuliere'];\nif (cat !== 'inconnu' && cat !== 'autre') {\n  const ok = expected.includes(cat);\n  const names = { voiture_particuliere: 'voiture particulière', camionnette: 'camionnette',\n                  camion: 'camion', moto: 'moto' };\n  checks.push({ field: 'vehicle', label: 'Genre', declared: d.vehicle || null,\n                read: cat, status: ok ? 'ok' : 'different',\n                message: ok ? `Genre conforme (${names[cat]}).`\n                    : `La carte grise indique ${names[cat] || cat}, `\n                      + `pas ${d.vehicle === 'van' ? 'une camionnette' : 'une voiture'}.` });\n}\n\nconst issues = Array.isArray(parsed.quality_issues) ? parsed.quality_issues : [];\nlet verdict;\nif (!parsed.is_registration) verdict = 'photo_a_reprendre';\nelse if (!parsed.readable && checks.every((c) => c.status === 'illisible')) verdict = 'photo_a_reprendre';\nelse if (checks.some((c) => c.status === 'different')) verdict = 'incoherent';\nelse if (checks.some((c) => c.status === 'illisible') || issues.length) verdict = 'a_verifier';\nelse verdict = 'conforme';\nconst SUMMARY = {\n  conforme: 'La carte grise correspond aux informations saisies.',\n  a_verifier: 'Lecture partielle : l’administrateur vérifiera les valeurs manquantes.',\n  incoherent: 'Des valeurs saisies ne correspondent pas à la carte grise.',\n  photo_a_reprendre: parsed.is_registration\n      ? 'La carte grise est illisible : reprenez la photo.'\n      : 'Les photos ne semblent pas montrer une carte grise.',\n};\nreturn [{ json: { ok: true, task: 'documents', result: {\n  verdict,\n  summary: SUMMARY[verdict],\n  is_registration: !!parsed.is_registration,\n  readable: !!parsed.readable,\n  quality_issues: issues,\n  read: { ...read, payload_kg: payload, vehicle_category: cat },\n  checks,\n  notes: String(parsed.notes || '').slice(0, 300),\n  confidence: typeof parsed.confidence === 'number' ? parsed.confidence : null,\n  model: prep.model,\n} } }];"
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000005",
+      "name": "Lire la réponse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000006",
+      "name": "Répondre à l'app",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"ok\": false, \"error\": \"Accès refusé\"}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000007",
+      "name": "Refuser",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0ffee00-0000-4000-8000-000000000003",
+              "leftValue": "={{ $json.task === 'tour' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000010",
+      "name": "Tournée ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.table_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "ResiDry/1.0 (com.residry.app)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000011",
+      "name": "OSRM (temps de trajet)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        -420
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "// Best order for the day's stops: real road times from OSRM, the time\n// windows and the priorities. Up to 8 stops every order is tried; above,\n// nearest stop first then improved by swapping pairs (2-opt).\nconst prep = $('Préparer la demande').first().json;\nconst tour = prep.tour;\nif (!tour.valid) {\n  return [{ json: { plan: null, error: 'Aucune mission avec une position à organiser.' } }];\n}\nconst osrm = $input.first().json;\nconst pts = [tour.start, ...tour.stops];\nconst n = tour.stops.length;\nconst speed = tour.profile === 'bike' ? 14 : 24; // km/h, when OSRM is down\n\nfunction haversineKm(a, b) {\n  const R = 6371, r = Math.PI / 180;\n  const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;\n  const x = Math.sin(dLat / 2) ** 2\n      + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;\n  return 2 * R * Math.asin(Math.sqrt(x));\n}\n\nconst fromOsrm = osrm && osrm.code === 'Ok' && Array.isArray(osrm.durations);\nconst minutes = [], km = [];\nfor (let i = 0; i <= n; i++) {\n  minutes.push([]); km.push([]);\n  for (let j = 0; j <= n; j++) {\n    const d = fromOsrm ? osrm.durations[i]?.[j] : null;\n    const l = fromOsrm ? osrm.distances?.[i]?.[j] : null;\n    const crow = haversineKm(pts[i], pts[j]) * 1.35;\n    km[i][j] = typeof l === 'number' ? l / 1000 : crow;\n    minutes[i][j] = typeof d === 'number' ? d / 60 : crow / speed * 60;\n  }\n}\n\nconst toMin = (hm) => {\n  const [h, m] = String(hm).split(':').map(Number);\n  return (h || 0) * 60 + (m || 0);\n};\nconst hm = (t) => {\n  const v = Math.round(t) % 1440;\n  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;\n};\nconst WEIGHT = { normale: 1, haute: 2, urgente: 4 };\nconst SERVICE = 5; // minutes at each stop\nconst now = toMin(tour.now);\n\nfunction simulate(order) {\n  let time = now, prev = 0, travel = 0, dist = 0, wait = 0, penalty = 0;\n  let lateCount = 0, lateTotal = 0;\n  const legs = [];\n  for (const i of order) {\n    const s = tour.stops[i];\n    const leg = minutes[prev][i + 1];\n    time += leg; travel += leg; dist += km[prev][i + 1];\n    let w = 0;\n    const open = toMin(s.start), close = toMin(s.end);\n    if (time < open) { w = open - time; time = open; }\n    wait += w;\n    const late = Math.max(0, time - close);\n    if (late > 0.5) { lateCount++; lateTotal += late; }\n    penalty += late * (WEIGHT[s.priority] || 1);\n    legs.push({ id: s.id, eta: time, late, wait: w, leg_min: leg, leg_km: km[prev][i + 1] });\n    time += SERVICE;\n    prev = i + 1;\n  }\n  // Finish as early as possible, drive little, and above all no late\n  // stop (weighted by priority).\n  return { cost: (time - now) + travel * 0.5 + penalty * 10, travel, dist,\n           wait, lateCount, lateTotal, end: time, legs, order: order.slice() };\n}\n\nlet best;\nconst idx = [...Array(n).keys()];\nif (n <= 8) {\n  // Every order (Heap's algorithm).\n  const a = idx.slice(), c = new Array(n).fill(0);\n  best = simulate(a);\n  let i = 0;\n  while (i < n) {\n    if (c[i] < i) {\n      if (i % 2 === 0) [a[0], a[i]] = [a[i], a[0]];\n      else [a[c[i]], a[i]] = [a[i], a[c[i]]];\n      const r = simulate(a);\n      if (r.cost < best.cost) best = r;\n      c[i]++; i = 0;\n    } else { c[i] = 0; i++; }\n  }\n} else {\n  const left = new Set(idx), order = [];\n  let prev = 0;\n  while (left.size) {\n    let pick = null, score = Infinity;\n    for (const j of left) {\n      const sc = minutes[prev][j + 1] + Math.max(0, toMin(tour.stops[j].start) - now) * 0.5;\n      if (sc < score) { score = sc; pick = j; }\n    }\n    order.push(pick); left.delete(pick); prev = pick + 1;\n  }\n  best = simulate(order);\n  let improved = true;\n  while (improved) {\n    improved = false;\n    for (let i = 0; i < n - 1; i++) {\n      for (let k = i + 1; k < n; k++) {\n        const o = best.order.slice();\n        o.splice(i, k - i + 1, ...o.slice(i, k + 1).reverse());\n        const r = simulate(o);\n        if (r.cost + 1e-6 < best.cost) { best = r; improved = true; }\n      }\n    }\n  }\n}\n\n// The usual order: by time window.\nconst usual = simulate(idx.slice().sort(\n  (x, y) => toMin(tour.stops[x].start) - toMin(tour.stops[y].start)));\n\nconst plan = {\n  order: best.order.map((i) => tour.stops[i].id),\n  stops: best.legs.map((l, r) => ({\n    id: l.id,\n    rank: r + 1,\n    eta: hm(l.eta),\n    late_min: Math.round(l.late),\n    wait_min: Math.round(l.wait),\n    leg_km: Math.round(l.leg_km * 10) / 10,\n    leg_min: Math.round(l.leg_min),\n  })),\n  total_km: Math.round(best.dist * 10) / 10,\n  drive_min: Math.round(best.travel),\n  end: hm(best.end),\n  late_count: best.lateCount,\n  late_min: Math.round(best.lateTotal),\n  usual: {\n    order: usual.order.map((i) => tour.stops[i].id),\n    end: hm(usual.end),\n    total_km: Math.round(usual.dist * 10) / 10,\n    late_count: usual.lateCount,\n    late_min: Math.round(usual.lateTotal),\n  },\n  gain_min: Math.max(0, Math.round(usual.end - best.end)),\n  gain_km: Math.max(0, Math.round((usual.dist - best.dist) * 10) / 10),\n  source: fromOsrm ? 'osrm' : 'estimation',\n};\n\n// Gemini explains the plan (no names, only places and times).\nconst lines = best.legs.map((l, r) => {\n  const s = tour.stops.find((x) => x.id === l.id);\n  return `${r + 1}. id=${s.id} · ${s.kind} · ${s.step === 'laundry' ? 'société de lavage' : 'casier de la résidence'}`\n    + `${s.place ? ' « ' + s.place + ' »' : ''} · créneau ${s.start}-${s.end}`\n    + ` · priorité ${s.priority} · arrivée prévue ${hm(l.eta)}`\n    + (l.late > 0.5 ? ` · RETARD ${Math.round(l.late)} min` : '')\n    + (l.wait > 0.5 ? ` · attente ${Math.round(l.wait)} min` : '')\n    + ` · trajet ${Math.round(l.leg_min)} min / ${(Math.round(l.leg_km * 10) / 10)} km`;\n});\nconst prompt = [\n  \"Tu es le copilote d'un livreur ResiDry (pressing pour résidences : collecte\",\n  \"du linge sale dans des casiers, dépôt à la société de lavage, puis livraison\",\n  \"du linge propre). Un algorithme a calculé l'ordre optimal de sa tournée\",\n  `(${tour.profile === 'bike' ? 'à vélo' : 'en véhicule'}, il est ${tour.now}).`,\n  '',\n  'Tournée optimisée :',\n  ...lines,\n  '',\n  `Fin prévue ${plan.end}, ${plan.total_km} km, ${plan.late_count} retard(s).`,\n  `Ordre habituel (par créneau) : fin ${plan.usual.end}, ${plan.usual.total_km} km,`\n    + ` ${plan.usual.late_count} retard(s).`,\n  '',\n  'Réponds en français, en JSON :',\n  \"- summary : 2 phrases simples qui expliquent pourquoi cet ordre est le bon\",\n  \"  (créneaux, priorités, distances) et ce qu'il fait gagner. Tutoie pas : vouvoie.\",\n  '- tips : pour chaque arrêt, un conseil court et concret (id + tip),',\n  \"  par exemple prévenir d'un retard ou partir tôt pour un créneau urgent.\",\n].join('\\n');\n\nreturn [{\n  json: {\n    plan,\n    model: prep.model,\n    request: {\n      contents: [{ role: 'user', parts: [{ text: prompt }] }],\n      generationConfig: {\n        temperature: 0.3,\n        responseMimeType: 'application/json',\n        responseSchema: {\n          type: 'OBJECT',\n          properties: {\n            summary: { type: 'STRING' },\n            tips: {\n              type: 'ARRAY',\n              items: {\n                type: 'OBJECT',\n                properties: { id: { type: 'STRING' }, tip: { type: 'STRING' } },\n                required: ['id', 'tip'],\n              },\n            },\n          },\n          required: ['summary', 'tips'],\n        },\n      },\n    },\n  },\n}];"
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000012",
+      "name": "Optimiser la tournée",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.model }}:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000013",
+      "name": "Gemini (explication)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1220,
+        -420
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "gxHe9amJDXAUG8M8",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The plan, with Gemini's explanation when it answered.\nconst optimized = $('Optimiser la tournée').first().json;\nif (!optimized.plan) {\n  return [{ json: { ok: false, error: optimized.error || 'Tournée impossible.' } }];\n}\nconst g = $input.first().json;\nlet explanation = null;\nlet explainError = null;\nif (g.error) {\n  explainError = typeof g.error === 'string' ? g.error\n      : (g.error.message || JSON.stringify(g.error)).slice(0, 200);\n} else {\n  try {\n    const text = (g.candidates?.[0]?.content?.parts || [])\n        .map((p) => p.text || '').join('');\n    explanation = JSON.parse(text);\n  } catch (e) {\n    explanation = null;\n  }\n}\nconst plan = optimized.plan;\nconst gains = [\n  plan.gain_min > 0 ? `${plan.gain_min} min` : null,\n  plan.gain_km > 0 ? `${plan.gain_km} km` : null,\n].filter(Boolean).join(' et ');\nconst fallback = gains\n  ? `Cet ordre respecte les créneaux et les priorités et vous fait gagner ${gains} par rapport à l'ordre des créneaux ; fin prévue vers ${plan.end}.`\n  : `Cet ordre respecte au mieux les créneaux et les priorités ; fin prévue vers ${plan.end}.`;\nreturn [{\n  json: {\n    ok: true,\n    task: 'tour',\n    result: {\n      ...plan,\n      summary: explanation?.summary || fallback,\n      tips: Array.isArray(explanation?.tips) ? explanation.tips : [],\n      explained: !!explanation,\n      explain_error: explainError,\n    },\n  },\n}];"
+      },
+      "id": "a1b2c3d4-0001-4000-8000-000000000014",
+      "name": "Assembler la tournée",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -420
+      ]
+    }
+  ],
+  "connections": {
+    "Appel de l'app": {
+      "main": [
+        [
+          {
+            "node": "Préparer la demande",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Préparer la demande": {
+      "main": [
+        [
+          {
+            "node": "Clé valide ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clé valide ?": {
+      "main": [
+        [
+          {
+            "node": "Tournée ?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refuser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tournée ?": {
+      "main": [
+        [
+          {
+            "node": "OSRM (temps de trajet)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini": {
+      "main": [
+        [
+          {
+            "node": "Gemini surchargé ?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini surchargé ?": {
+      "main": [
+        [
+          {
+            "node": "Gemini (modèle de secours)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Lire la réponse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (modèle de secours)": {
+      "main": [
+        [
+          {
+            "node": "Lire la réponse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lire la réponse": {
+      "main": [
+        [
+          {
+            "node": "Répondre à l'app",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OSRM (temps de trajet)": {
+      "main": [
+        [
+          {
+            "node": "Optimiser la tournée",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Optimiser la tournée": {
+      "main": [
+        [
+          {
+            "node": "Gemini (explication)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (explication)": {
+      "main": [
+        [
+          {
+            "node": "Assembler la tournée",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assembler la tournée": {
+      "main": [
+        [
+          {
+            "node": "Répondre à l'app",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

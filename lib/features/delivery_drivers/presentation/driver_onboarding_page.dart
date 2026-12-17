@@ -1,505 +1,641 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../database/firebase_connection.dart';
+import '../../auth/presentation/auth_screen.dart';
+import '../data/driver_contract_repository.dart';
+import '../data/driver_document_storage.dart';
+import '../data/driver_location_service.dart';
+import '../domain/driver_documents.dart';
+import '../domain/driver_verification.dart';
+import 'contract/driver_contract_page.dart';
 import 'driver_interface.dart';
+import 'onboarding/driver_onboarding_controller.dart';
+import 'onboarding/verification_status_view.dart';
+import 'onboarding/widgets/document_examples_sheet.dart';
+import 'onboarding/widgets/documents_step.dart';
+import 'onboarding/widgets/onboarding_steps.dart';
+import 'onboarding/zone_picker_page.dart';
 
+/// First-time setup of a driver account, in four synced steps:
+/// vehicle → documents → service zone (map) → review and GPS activation.
+///
+/// The application is then reviewed by an administrator. Approved drivers
+/// go straight to [DriverInterface]; pending ones see the review status;
+/// rejected ones come back to the documents step to fix what was refused.
 class DriverOnboardingPage extends StatefulWidget {
-  const DriverOnboardingPage({super.key, required this.userName});
+  const DriverOnboardingPage({
+    super.key,
+    required this.userName,
+    this.controller,
+    this.locationService = const DriverLocationService(),
+  });
 
   final String userName;
+  final DriverOnboardingController? controller;
+  final DriverLocationService locationService;
 
   @override
   State<DriverOnboardingPage> createState() => _DriverOnboardingPageState();
 }
 
 class _DriverOnboardingPageState extends State<DriverOnboardingPage> {
-  int _currentStep = 0;
-  String _selectedVehicle = 'Moto';
-  double _capacityKg = 25.0;
-  String _selectedZone = 'Centre-Ville';
-  bool _gpsPermissionGranted = false;
-  bool _isSubmitting = false;
+  static const _stepLabels = ['Véhicule', 'Documents', 'Zone', 'Activation'];
+  static const _lastStep = 3;
 
-  final List<String> _vehicles = ['Moto', 'Voiture', 'Vélo', 'Camionnette'];
-  final List<String> _zones = [
-    'Centre-Ville',
-    'Zone Nord',
-    'Zone Sud',
-    'Zone Est',
-    'Zone Ouest',
-    'Métropole Complète',
-  ];
+  /// Smallest side, in pixels, for a document photo to stay readable.
+  static const _minDocumentSide = 600;
+  static const _minSelfieSide = 400;
+  static const _maxPhotoBytes = 15 * 1024 * 1024;
 
-  void _nextStep() {
-    if (_currentStep < 2) {
-      setState(() => _currentStep++);
-    } else {
-      if (!_gpsPermissionGranted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'L’activation de la géolocalisation est obligatoire pour exercer en tant que livreur.',
-            ),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        return;
+  final _picker = ImagePicker();
+
+  late final DriverOnboardingController _controller =
+      widget.controller ?? DriverOnboardingController();
+  // Created once the saved draft is loaded, so it opens on the saved step.
+  PageController _pageController = PageController();
+
+  GpsState _gpsState = GpsState.idle;
+  String? _gpsMessage;
+  LocationIssue? _gpsIssue;
+  double? _latitude;
+  double? _longitude;
+  bool _saving = false;
+  int _shownStep = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncPage);
+    _controller.load().then((_) {
+      if (!mounted) return;
+      if (_controller.verification.status == VerificationStatus.approved) {
+        _openDriverSpace();
+      } else if (!_controller.submitted) {
+        _shownStep = _controller.step;
+        _pageController.dispose();
+        setState(() {
+          _pageController = PageController(initialPage: _shownStep);
+        });
+        _askLocationOnZoneStep();
       }
-      _finishOnboarding();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_syncPage);
+    if (widget.controller == null) _controller.dispose();
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  /// Keeps the visible page in sync with the controller's step.
+  void _syncPage() {
+    if (_controller.loading || _controller.step == _shownStep) return;
+    _shownStep = _controller.step;
+    FocusScope.of(context).unfocus();
+    _askLocationOnZoneStep();
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        _shownStep,
+        duration: const Duration(milliseconds: 380),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
-  void _previousStep() {
-    if (_currentStep > 0) {
-      setState(() => _currentStep--);
+  /// The zone step starts by turning location on (Android shows its
+  /// « Précision de la localisation » dialog).
+  void _askLocationOnZoneStep() {
+    if (_controller.step == DriverOnboardingController.zoneStep &&
+        _gpsState == GpsState.idle) {
+      _activateGps();
     }
   }
 
-  Future<void> _requestGpsPermission() async {
-    // Simulate professional native GPS permission request and initial position logging (Table: position_livreur)
-    setState(() => _isSubmitting = true);
-    await Future.delayed(const Duration(milliseconds: 900));
+  Future<void> _openLocationSettings() =>
+      _gpsIssue == LocationIssue.serviceDisabled
+      ? widget.locationService.openLocationSettings()
+      : widget.locationService.openSettings();
+
+  Future<void> _editZone() async {
+    final zone = await ZonePickerPage.open(
+      context,
+      initialZone: _controller.draft.zone,
+      vehicle: _controller.draft.vehicle,
+      startPosition: _latitude == null ? null : LatLng(_latitude!, _longitude!),
+    );
+    if (zone != null) _controller.setZone(zone);
+  }
+
+  Future<void> _activateGps() async {
+    setState(() {
+      _gpsState = GpsState.checking;
+      _gpsMessage = null;
+      _gpsIssue = null;
+    });
+    final result = await widget.locationService.currentPosition();
     if (!mounted) return;
     setState(() {
-      _gpsPermissionGranted = true;
-      _isSubmitting = false;
+      if (result.ok) {
+        _latitude = result.position!.latitude;
+        _longitude = result.position!.longitude;
+        _gpsState = GpsState.granted;
+        _gpsIssue = null;
+        final zone = _controller.draft.zone;
+        final inside = zone?.contains(_latitude!, _longitude!) ?? true;
+        _gpsMessage = inside
+            ? 'Localisation activée. Vous êtes dans votre zone.'
+            : 'Localisation activée. Vous êtes actuellement hors de votre zone.';
+      } else {
+        _gpsState = GpsState.failed;
+        _gpsIssue = result.issue;
+        _gpsMessage = result.issue!.message;
+      }
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'GPS activé avec succès · Position initiale enregistrée.',
+    _controller.setLocationReady(result.ok);
+  }
+
+  /// Shows the good and bad photo examples with the camera and gallery
+  /// buttons, then checks the photo before keeping it. The selfie goes
+  /// straight to the front camera.
+  Future<void> _pickDocument(DocumentKind kind, DocumentSide side) async {
+    final source = kind.cameraOnly
+        ? ImageSource.camera
+        : await DocumentExamplesSheet.show(
+            context,
+            subtitle: '${kind.label} · ${side.label}',
+            withActions: true,
+          );
+    if (source == null || !mounted) return;
+
+    final XFile? picked;
+    try {
+      picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 2400,
+        maxHeight: 2400,
+        imageQuality: 85,
+        preferredCameraDevice: kind == DocumentKind.selfie
+            ? CameraDevice.front
+            : CameraDevice.rear,
+      );
+    } catch (_) {
+      if (mounted) {
+        _snack('Impossible d’ouvrir l’appareil photo ou la galerie.');
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    final problem = await _photoProblem(picked, kind);
+    if (!mounted) return;
+    if (problem != null) {
+      _snack(problem);
+      return;
+    }
+    await _controller.addPhoto(kind, side, picked.path);
+  }
+
+  /// Basic quality checks done on the phone. Readability, glare and
+  /// authenticity are then checked by an administrator.
+  Future<String?> _photoProblem(XFile file, DocumentKind kind) async {
+    if (!DriverDocumentStorage.isSupportedFormat(file.path)) {
+      return 'Format non accepté. Utilisez une photo JPEG, PNG ou WEBP.';
+    }
+    final bytes = await file.readAsBytes();
+    if (bytes.length > _maxPhotoBytes) {
+      return 'Photo trop lourde (15 Mo maximum).';
+    }
+    try {
+      final image = await decodeImageFromList(bytes);
+      final shortSide = image.width < image.height ? image.width : image.height;
+      image.dispose();
+      final min = kind == DocumentKind.selfie
+          ? _minSelfieSide
+          : _minDocumentSide;
+      if (shortSide < min) {
+        return 'Photo trop petite ou trop éloignée. Rapprochez-vous du '
+            'document pour qu’il remplisse l’image.';
+      }
+    } catch (_) {
+      return 'Cette image est illisible. Reprenez la photo.';
+    }
+    return null;
+  }
+
+  Future<void> _finish() async {
+    if (_gpsState != GpsState.granted) {
+      _snack('Activez la localisation pour terminer.');
+      return;
+    }
+    if (!_controller.documentsComplete ||
+        !(_controller.compliance?.ok ?? false)) {
+      _snack('Votre dossier est incomplet.');
+      _controller.goTo(DriverOnboardingController.documentsStep);
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await _controller.submit(
+        fullName: widget.userName,
+        latitude: _latitude!,
+        longitude: _longitude!,
+      );
+      if (mounted) setState(() => _saving = false);
+    } on FirebaseException catch (error) {
+      debugPrint('Driver application not sent: ${error.code} ${error.message}');
+      if (mounted) {
+        setState(() => _saving = false);
+        _snack(
+          error.code == 'permission-denied'
+              ? 'Envoi refusé par Firebase (règles Firestore).'
+              : 'Envoi impossible. Vérifiez votre connexion.',
+        );
+      }
+    } catch (error) {
+      debugPrint('Driver application not sent: $error');
+      if (mounted) {
+        setState(() => _saving = false);
+        _snack(
+          error is StateError
+              ? 'Session expirée : reconnectez-vous puis renvoyez le dossier.'
+              : 'Envoi impossible. Vérifiez votre connexion.',
+        );
+      }
+    }
+  }
+
+  void _onDecision(DriverVerification verification) {
+    if (verification.status == VerificationStatus.approved) {
+      _openDriverSpace();
+    } else {
+      // Rejected: start again from what was sent, with the refusals shown.
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => DriverOnboardingPage(
+            userName: widget.userName,
+            locationService: widget.locationService,
+          ),
         ),
-        backgroundColor: AppColors.cyan,
-        behavior: SnackBarBehavior.floating,
-      ),
+      );
+    }
+  }
+
+  Future<void> _logout() async {
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseConnection.auth.signOut();
+      } catch (_) {
+        // Leave anyway: the sign-in screen handles a stale session.
+      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
+      (route) => false,
     );
   }
 
-  Future<void> _finishOnboarding() async {
-    setState(() => _isSubmitting = true);
-    await Future.delayed(const Duration(milliseconds: 800));
+  /// Approved driver: the contract must be signed before the driver
+  /// space opens (like the agreement step of delivery platforms).
+  Future<void> _openDriverSpace() async {
+    final contracts = DriverContractRepository();
+    ContractState? contract;
+    if (contracts.available) {
+      try {
+        contract = await contracts.load();
+      } catch (error) {
+        debugPrint('Contract not loaded: $error');
+      }
+    }
     if (!mounted) return;
-
-    setState(() => _isSubmitting = false);
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => DriverInterface(userName: widget.userName),
-      ),
+    final navigator = Navigator.of(context);
+    final userName = widget.userName;
+    Route<void> space() => PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 450),
+      pageBuilder: (_, _, _) => DriverInterface(userName: userName),
+      transitionsBuilder: (_, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
     );
+    if (contract != null && !contract.signed) {
+      navigator.pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => DriverContractPage(
+            repository: contracts,
+            onSigned: () => navigator.pushReplacement(space()),
+            onLogout: () async {
+              try {
+                await FirebaseConnection.auth.signOut();
+              } catch (_) {}
+              navigator.pushAndRemoveUntil(
+                MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
+                (route) => false,
+              );
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    navigator.pushReplacement(space());
+  }
+
+  void _snack(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.canvas,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 10),
-              child: Row(
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) {
+        if (_controller.loading ||
+            _controller.verification.status == VerificationStatus.approved) {
+          return const Scaffold(
+            backgroundColor: AppColors.canvas,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (_controller.submitted) {
+          return VerificationStatusView(
+            userName: widget.userName,
+            updates: _controller.repository.watchVerification(),
+            onDecision: _onDecision,
+            onLogout: _logout,
+          );
+        }
+        final step = _controller.step;
+        return PopScope(
+          canPop: step == 0,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _controller.back();
+          },
+          child: Scaffold(
+            backgroundColor: AppColors.canvas,
+            body: SafeArea(
+              child: Column(
                 children: [
-                  if (_currentStep > 0)
-                    IconButton(
-                      onPressed: _previousStep,
-                      icon: const Icon(Icons.arrow_back_rounded),
-                    )
-                  else
-                    const SizedBox(width: 40),
+                  _Header(
+                    step: step,
+                    labels: _stepLabels,
+                    onBack: step > 0 ? _controller.back : null,
+                    onStepTap: (index) {
+                      if (index < step) _controller.goTo(index);
+                    },
+                  ),
                   Expanded(
-                    child: Column(
+                    child: PageView(
+                      controller: _pageController,
+                      physics: const NeverScrollableScrollPhysics(),
                       children: [
-                        Text(
-                          'Configuration Livreur (${_currentStep + 1}/3)',
-                          style: const TextStyle(
-                            color: AppColors.navy,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 16,
-                          ),
+                        VehicleStep(
+                          draft: _controller.draft,
+                          onVehicle: _controller.selectVehicle,
+                          onCapacity: _controller.setCapacity,
                         ),
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(
-                          value: (_currentStep + 1) / 3,
-                          backgroundColor: AppColors.line,
-                          color: AppColors.cyan,
-                          minHeight: 6,
-                          borderRadius: BorderRadius.circular(3),
+                        DocumentsStep(
+                          controller: _controller,
+                          onPick: _pickDocument,
+                          onShowExamples: () =>
+                              DocumentExamplesSheet.show(context),
+                        ),
+                        ZoneStep(
+                          zone: _controller.draft.zone,
+                          vehicle: _controller.draft.vehicle,
+                          gpsState: _gpsState,
+                          gpsMessage: _gpsMessage,
+                          gpsIssue: _gpsIssue,
+                          onActivateGps: _activateGps,
+                          onOpenSettings: _openLocationSettings,
+                          onEdit: _editZone,
+                        ),
+                        ActivationStep(
+                          userName: widget.userName,
+                          draft: _controller.draft,
+                          gpsState: _gpsState,
+                          gpsMessage: _gpsMessage,
+                          onActivateGps: _activateGps,
+                          onOpenSettings: _openLocationSettings,
+                          onEditStep: _controller.goTo,
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 40),
+                  _Footer(
+                    last: step == _lastStep,
+                    enabled: step < _lastStep
+                        ? _controller.canContinue
+                        : _gpsState == GpsState.granted,
+                    saving: _saving,
+                    hint: step < _lastStep
+                        ? _controller.blockingHint
+                        : _gpsState != GpsState.granted
+                        ? 'Activez la localisation pour envoyer votre dossier'
+                        : null,
+                    onPressed: step < _lastStep ? _controller.next : _finish,
+                  ),
                 ],
               ),
             ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 12,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({
+    required this.step,
+    required this.labels,
+    required this.onBack,
+    required this.onStepTap,
+  });
+
+  final int step;
+  final List<String> labels;
+  final VoidCallback? onBack;
+  final ValueChanged<int> onStepTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 24, 16),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 48,
+                child: onBack == null
+                    ? null
+                    : IconButton(
+                        tooltip: 'Étape précédente',
+                        onPressed: onBack,
+                        icon: const Icon(
+                          Icons.arrow_back_rounded,
+                          color: AppColors.navy,
+                        ),
+                      ),
+              ),
+              Expanded(
+                child: Text(
+                  'Étape ${step + 1} sur ${labels.length}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Card(
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      side: const BorderSide(color: AppColors.line),
-                    ),
-                    color: Colors.white,
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 250),
-                        child: _buildStepContent(),
+              ),
+              const SizedBox(width: 24),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.only(left: 16),
+            child: Row(
+              children: [
+                for (var i = 0; i < labels.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => onStepTap(i),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: i <= step
+                                  ? AppColors.cyan
+                                  : AppColors.line,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              if (i < step)
+                                const Padding(
+                                  padding: EdgeInsets.only(right: 4),
+                                  child: Icon(
+                                    Icons.check_rounded,
+                                    size: 14,
+                                    color: AppColors.cyan,
+                                  ),
+                                ),
+                              Flexible(
+                                child: Text(
+                                  labels[i],
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: i == step
+                                        ? AppColors.navy
+                                        : AppColors.muted,
+                                    fontWeight: i == step
+                                        ? FontWeight.w800
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
-              ),
+                ],
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 10, 24, 24),
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _currentStep == 2 && !_gpsPermissionGranted
-                      ? Colors.grey.shade400
-                      : AppColors.navy,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                onPressed: _isSubmitting ? null : _nextStep,
-                child: Text(
-                  _isSubmitting
-                      ? 'Enregistrement...'
-                      : _currentStep == 2
-                      ? 'Terminer & Commencer'
-                      : 'Continuer',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+}
 
-  Widget _buildStepContent() {
-    switch (_currentStep) {
-      case 0:
-        return Column(
-          key: const ValueKey('step-0'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.directions_car_rounded,
-                  color: AppColors.cyan,
-                  size: 28,
-                ),
-                SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    'Type de véhicule',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.navy,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Sélectionnez votre moyen de transport principal pour optimiser vos tournées de livraison et de collecte.',
-              style: TextStyle(
-                color: AppColors.muted,
-                fontSize: 13,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 24),
-            ..._vehicles.map((vehicle) {
-              final selected = _selectedVehicle == vehicle;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: InkWell(
-                  onTap: () => setState(() => _selectedVehicle = vehicle),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? AppColors.cyan.withValues(alpha: 0.12)
-                          : Colors.grey.shade50,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: selected ? AppColors.cyan : AppColors.line,
-                        width: selected ? 2 : 1,
+class _Footer extends StatelessWidget {
+  const _Footer({
+    required this.last,
+    required this.enabled,
+    required this.saving,
+    required this.hint,
+    required this.onPressed,
+  });
+
+  final bool last;
+  final bool enabled;
+  final bool saving;
+  final String? hint;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: hint == null
+                ? const SizedBox(height: 0)
+                : Padding(
+                    key: ValueKey(hint),
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      hint!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 12,
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          vehicle == 'Moto'
-                              ? Icons.two_wheeler_rounded
-                              : vehicle == 'Voiture'
-                              ? Icons.directions_car_rounded
-                              : vehicle == 'Vélo'
-                              ? Icons.pedal_bike_rounded
-                              : Icons.local_shipping_rounded,
-                          color: selected ? AppColors.navy : AppColors.muted,
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Text(
-                            vehicle,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: AppColors.navy,
-                            ),
-                          ),
-                        ),
-                        if (selected)
-                          const Icon(
-                            Icons.check_circle_rounded,
-                            color: AppColors.cyan,
-                          ),
-                      ],
-                    ),
                   ),
-                ),
-              );
-            }),
-            const SizedBox(height: 12),
-            Text(
-              'Capacité maximale (kg): ${_capacityKg.toStringAsFixed(0)} kg',
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: AppColors.navy,
-                fontSize: 14,
-              ),
-            ),
-            Slider(
-              value: _capacityKg,
-              min: 5,
-              max: 200,
-              divisions: 39,
-              activeColor: AppColors.cyan,
-              label: '${_capacityKg.toStringAsFixed(0)} kg',
-              onChanged: (val) => setState(() => _capacityKg = val),
-            ),
-          ],
-        );
-
-      case 1:
-        return Column(
-          key: const ValueKey('step-1'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.map_rounded, color: AppColors.cyan, size: 28),
-                SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    'Zone géographique',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.navy,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Choisissez votre secteur d’intervention privilégié pour recevoir les missions les plus proches.',
-              style: TextStyle(
-                color: AppColors.muted,
-                fontSize: 13,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 24),
-            ..._zones.map((zone) {
-              final selected = _selectedZone == zone;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: InkWell(
-                  onTap: () => setState(() => _selectedZone = zone),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? AppColors.cyan.withValues(alpha: 0.12)
-                          : Colors.grey.shade50,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: selected ? AppColors.cyan : AppColors.line,
-                        width: selected ? 2 : 1,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.location_on_outlined,
-                          color: AppColors.muted,
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Text(
-                            zone,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: AppColors.navy,
-                            ),
-                          ),
-                        ),
-                        if (selected)
-                          const Icon(
-                            Icons.check_circle_rounded,
-                            color: AppColors.cyan,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }),
-          ],
-        );
-
-      case 2:
-      default:
-        return Column(
-          key: const ValueKey('step-2'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.location_searching_rounded,
-                  color: AppColors.cyan,
-                  size: 28,
-                ),
-                SizedBox(width: 12),
-                Flexible(
-                  child: Text(
-                    'Validation & GPS Obligatoire',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.navy,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Le suivi GPS en temps réel est obligatoire pour recevoir vos missions de collecte et de livraison et interagir avec les casiers IoT.',
-              style: TextStyle(
-                color: AppColors.muted,
-                fontSize: 13,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.blue.shade50,
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.navy,
+              disabledBackgroundColor: AppColors.line,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.blue.shade200),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Récapitulatif de votre profil',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.navy,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text('• Nom : ${widget.userName}'),
-                  Text(
-                    '• Véhicule : $_selectedVehicle (${_capacityKg.toStringAsFixed(0)} kg)',
-                  ),
-                  Text('• Zone : $_selectedZone'),
-                  const Text('• Statut : Actif (En attente GPS)'),
-                ],
               ),
             ),
-            const SizedBox(height: 20),
-            if (!_gpsPermissionGranted)
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.cyan,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+            onPressed: enabled && !saving ? onPressed : null,
+            child: saving
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: Colors.white,
+                    ),
+                  )
+                : Text(
+                    last ? 'Envoyer mon dossier' : 'Continuer',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  onPressed: _isSubmitting ? null : _requestGpsPermission,
-                  icon: const Icon(Icons.gps_fixed_rounded),
-                  label: const Text(
-                    'Activer la géolocalisation requise',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                  ),
-                ),
-              )
-            else
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.green.shade50,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.green.shade300),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.check_circle_rounded, color: Colors.green),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Géolocalisation activée & Position enregistrée (Table position_livreur).',
-                        style: TextStyle(
-                          color: Colors.green,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        );
-    }
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -89,9 +89,7 @@ class DeliveryOrderCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
-                    isCollect
-                        ? Icons.upload_outlined
-                        : Icons.download_outlined,
+                    isCollect ? Icons.upload_outlined : Icons.download_outlined,
                     color: isCollect ? const Color(0xFFE77B32) : AppColors.cyan,
                     size: 20,
                   ),
@@ -245,49 +243,49 @@ class DeliveryOrderCard extends StatelessWidget {
   }
 
   Widget _infoTile(IconData icon, String label, String value) => Row(
-        children: [
-          Icon(icon, size: 16, color: AppColors.muted),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 10),
-                ),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: AppColors.navy,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+    children: [
+      Icon(icon, size: 16, color: AppColors.muted),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(color: AppColors.muted, fontSize: 10),
             ),
-          ),
-        ],
-      );
+            Text(
+              value,
+              style: const TextStyle(
+                color: AppColors.navy,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   IconData _actionIcon(String status) => switch (status) {
-        'À récupérer' => Icons.directions_run_rounded,
-        'En transit' => Icons.local_laundry_service_rounded,
-        'En lavage' => Icons.local_shipping_rounded,
-        'En transit retour' => Icons.lock_open_rounded,
-        _ => Icons.check_circle_outline_rounded,
-      };
+    'À récupérer' => Icons.directions_run_rounded,
+    'En transit' => Icons.local_laundry_service_rounded,
+    'En lavage' => Icons.local_shipping_rounded,
+    'En transit retour' => Icons.lock_open_rounded,
+    _ => Icons.check_circle_outline_rounded,
+  };
 
   String _actionLabel(String status) => switch (status) {
-        'À récupérer' => 'Récupérer',
-        'En transit' => 'Dépôt Lavage',
-        'En lavage' => 'Prise en charge',
-        'En transit retour' => 'Déposer casier',
-        'Déposé au casier' => 'Finaliser',
-        _ => 'Terminé',
-      };
+    'À récupérer' => 'Récupérer',
+    'En transit' => 'Dépôt Lavage',
+    'En lavage' => 'Prise en charge',
+    'En transit retour' => 'Déposer casier',
+    'Déposé au casier' => 'Finaliser',
+    _ => 'Terminé',
+  };
 }
 
 class DriverMetricCard extends StatelessWidget {
@@ -308,35 +306,35 @@ class DriverMetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(15),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppColors.line),
+    padding: const EdgeInsets.all(15),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: AppColors.line),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: color, size: 21),
+        const SizedBox(height: 10),
+        Text(
+          value,
+          style: const TextStyle(
+            color: AppColors.navy,
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 21),
-            const SizedBox(height: 10),
-            Text(
-              value,
-              style: const TextStyle(
-                color: AppColors.navy,
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(color: AppColors.muted, fontSize: 11),
-            ),
-            if (caption != null) ...[
-              const SizedBox(height: 4),
-              Text(caption!, style: TextStyle(color: color, fontSize: 10)),
-            ],
-          ],
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.muted, fontSize: 11),
         ),
-      );
+        if (caption != null) ...[
+          const SizedBox(height: 4),
+          Text(caption!, style: TextStyle(color: color, fontSize: 10)),
+        ],
+      ],
+    ),
+  );
 }

@@ -1,12 +1,30 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
-import '../../../../models/delivery_driver.dart';
 import '../../../../models/delivery_order.dart';
 import '../../auth/presentation/auth_screen.dart';
 import '../../casiers/presentation/widgets/casier_components.dart';
+import '../../../database/firebase_connection.dart';
+import '../data/driver_zone_repository.dart';
+import '../data/driver_tracking_service.dart';
+import '../data/incident_repository.dart';
+import '../data/mission_repository.dart';
+import '../models/mission.dart';
+import 'mission_debug_page.dart';
+import 'incidents/my_incidents_page.dart';
+import 'map/driver_map_page.dart';
+import 'missions/mission_detail_page.dart';
+import 'missions/mission_ui.dart';
+import 'missions/missions_list_page.dart';
 import 'navigation/driver_navigation_bar.dart';
 import 'widgets/driver_components.dart';
+import '../data/driver_contract_repository.dart';
+import 'contract/driver_contract_page.dart';
+import '../data/driver_live_data.dart';
+import 'notifications/driver_notifications_view.dart';
+import 'profile/driver_profile_view.dart';
 
 class DriverInterface extends StatefulWidget {
   const DriverInterface({super.key, this.userName});
@@ -19,27 +37,82 @@ class DriverInterface extends StatefulWidget {
 
 class _DriverInterfaceState extends State<DriverInterface> {
   int _selectedIndex = 0;
-  bool _isOnDuty = true;
+
+  /// Off until the driver turns « En service » on: that starts the GPS
+  /// tracking (foreground service on Android).
+  bool _isOnDuty = false;
   String _filter = 'Toutes';
   String _searchQuery = '';
 
-  late final DeliveryDriver _driver = demoDeliveryDrivers.firstWhere(
-    (d) => d.name.toLowerCase().contains((widget.userName ?? '').toLowerCase()),
-    orElse: () => DeliveryDriver(
-      id: 'LIV-001',
-      name: widget.userName ?? 'Aymen Abdellatif',
-      email: 'aymen@residry.tn',
-      phone: '+216 55 123 456',
-      status: 'En service',
-      vehicleType: 'Scooter électrique',
-      rating: 4.9,
-      assignedZone: 'Résidence Université',
-      deliveriesCompleted: 68,
-    ),
+  late final List<DeliveryOrder> _orders = List<DeliveryOrder>.of(
+    demoDeliveryOrders,
   );
 
-  late final List<DeliveryOrder> _orders =
-      List<DeliveryOrder>.of(demoDeliveryOrders);
+  /// Signed-in Firebase driver; null in demo mode (no Firebase), where the
+  /// pages keep their demo orders.
+  final String? _uid = Firebase.apps.isEmpty
+      ? null
+      : FirebaseConnection.auth.currentUser?.uid;
+  late final MissionRepository _missionRepository = MissionRepository();
+
+  /// Live profile, statistics and notifications of the signed-in driver.
+  late final DriverLiveData? _live = _uid == null
+      ? null
+      : DriverLiveData.firestore(
+          uid: _uid,
+          firestore: FirebaseConnection.firestore,
+          missions: _missionRepository.streamAllMissionsForDriver(_uid),
+          incidents: IncidentRepository().streamMyIncidents(_uid),
+        );
+
+  void _select(int index) {
+    setState(() => _selectedIndex = index);
+    if (index == 3) _live?.markSeen();
+  }
+
+  /// Sends the position every 20 s while on duty.
+  late final DriverTrackingService _tracking = DriverTrackingService();
+
+  @override
+  void dispose() {
+    _tracking.dispose();
+    _live?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _setOnDuty(bool value) async {
+    if (_uid == null) {
+      // Demo mode: no Firebase, nothing to send.
+      setState(() => _isOnDuty = value);
+      return;
+    }
+    if (!value) {
+      await _tracking.stop();
+      if (!mounted) return;
+      setState(() => _isOnDuty = false);
+      _showMessage('Vous êtes hors service : position non partagée.');
+      return;
+    }
+    setState(() => _isOnDuty = true);
+    final ok = await _tracking.start();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _isOnDuty = false);
+      _showMessage(_tracking.error ?? 'Impossible d’activer la localisation.');
+      return;
+    }
+    _showMessage(
+      'En service : votre position est envoyée toutes les 20 s, même '
+      'écran éteint.',
+    );
+  }
+
+  /// Today's missions, shared by the dashboard widgets.
+  late final Stream<List<Mission>>? _todayMissions = _uid == null
+      ? null
+      : _missionRepository
+            .streamMissionsForDriver(_uid, DateTime.now())
+            .asBroadcastStream();
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +122,8 @@ class _DriverInterfaceState extends State<DriverInterface> {
       'Accès Casiers IoT',
       'Notifications',
       'Mon profil',
+      'Carte',
+      'Mes incidents',
     ];
 
     return Scaffold(
@@ -72,8 +147,18 @@ class _DriverInterfaceState extends State<DriverInterface> {
         actions: [
           IconButton(
             tooltip: 'Notifications',
-            onPressed: () => setState(() => _selectedIndex = 3),
-            icon: const Icon(Icons.notifications_none_rounded),
+            onPressed: () => _select(3),
+            icon: _live == null
+                ? const Icon(Icons.notifications_none_rounded)
+                : ListenableBuilder(
+                    listenable: _live,
+                    builder: (context, _) => Badge(
+                      key: const ValueKey('notif-badge'),
+                      isLabelVisible: _live.unread > 0,
+                      label: Text('${_live.unread}'),
+                      child: const Icon(Icons.notifications_none_rounded),
+                    ),
+                  ),
           ),
           const SizedBox(width: 8),
         ],
@@ -81,9 +166,10 @@ class _DriverInterfaceState extends State<DriverInterface> {
       drawer: DriverNavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
-          setState(() => _selectedIndex = index);
+          _select(index);
           Navigator.of(context).pop();
         },
+        onLogout: _logout,
       ),
       body: IndexedStack(
         index: _selectedIndex,
@@ -93,37 +179,46 @@ class _DriverInterfaceState extends State<DriverInterface> {
           _lockersPage(),
           _notificationsPage(),
           _profilePage(),
+          _mapPage(),
+          _incidentsPage(),
         ],
       ),
     );
   }
 
   Widget _dashboard() {
-    final pendingCount =
-        _orders.where((o) => o.status == 'À récupérer').length;
-    final inTransitCount =
-        _orders.where((o) => o.status.contains('transit')).length;
-    final completedCount =
-        _orders.where((o) => o.status == 'Déposé au casier' || o.status == 'Livré').length;
+    final pendingCount = _orders.where((o) => o.status == 'À récupérer').length;
+    final inTransitCount = _orders
+        .where((o) => o.status.contains('transit'))
+        .length;
+    final completedCount = _orders
+        .where((o) => o.status == 'Déposé au casier' || o.status == 'Livré')
+        .length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
-        PageHeading(
-          title:
-              'Bonjour${widget.userName == null ? '' : ', ${widget.userName}'}',
-          subtitle: 'Bienvenue dans votre espace livreur ResiDry.',
-          trailing: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(color: AppColors.line),
-            ),
-            child: const Icon(
-              Icons.local_shipping_outlined,
-              color: AppColors.cyan,
-              size: 23,
+        // Long press on the title opens the hidden mission debug screen
+        // (debug builds only).
+        GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onLongPress: kDebugMode ? () => MissionDebugPage.open(context) : null,
+          child: PageHeading(
+            title:
+                'Bonjour${widget.userName == null ? '' : ', ${widget.userName}'}',
+            subtitle: 'Bienvenue dans votre espace livreur ResiDry.',
+            trailing: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: AppColors.line),
+              ),
+              child: const Icon(
+                Icons.local_shipping_outlined,
+                color: AppColors.cyan,
+                size: 23,
+              ),
             ),
           ),
         ),
@@ -131,7 +226,9 @@ class _DriverInterfaceState extends State<DriverInterface> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: _isOnDuty ? const Color(0xFFE6F8F6) : const Color(0xFFFFF0F0),
+            color: _isOnDuty
+                ? const Color(0xFFE6F8F6)
+                : const Color(0xFFFFF0F0),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: _isOnDuty ? AppColors.cyan : const Color(0xFFFF8B8B),
@@ -151,18 +248,25 @@ class _DriverInterfaceState extends State<DriverInterface> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _isOnDuty ? 'Statut : En Service' : 'Statut : Hors Service',
+                      _isOnDuty
+                          ? 'Statut : En Service'
+                          : 'Statut : Hors Service',
                       style: TextStyle(
-                        color: _isOnDuty ? AppColors.navy : const Color(0xFFE45858),
+                        color: _isOnDuty
+                            ? AppColors.navy
+                            : const Color(0xFFE45858),
                         fontWeight: FontWeight.w700,
                         fontSize: 14,
                       ),
                     ),
                     Text(
                       _isOnDuty
-                          ? 'Prêt à recevoir des notifications de livraison'
-                          : 'Mode pause activé',
-                      style: const TextStyle(color: AppColors.muted, fontSize: 11),
+                          ? 'Position partagée toutes les 20 s, même écran éteint'
+                          : 'Position non partagée · aucune mission proposée',
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 11,
+                      ),
                     ),
                   ],
                 ),
@@ -170,50 +274,88 @@ class _DriverInterfaceState extends State<DriverInterface> {
               Switch(
                 value: _isOnDuty,
                 activeThumbColor: AppColors.cyan,
-                onChanged: (value) {
-                  setState(() => _isOnDuty = value);
-                  _showMessage(
-                    value ? 'Vous êtes maintenant en service' : 'Vous êtes hors service',
-                  );
-                },
+                onChanged: _tracking.state == TrackingState.starting
+                    ? null
+                    : _setOnDuty,
               ),
             ],
           ),
         ),
         const SizedBox(height: 20),
-        GridView.count(
-          crossAxisCount: 2,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          childAspectRatio: 1.15,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          children: [
-            DriverMetricCard(
-              label: 'Missions du jour',
-              value: '${_orders.length}',
-              icon: Icons.assignment_outlined,
-            ),
-            DriverMetricCard(
-              label: 'À récupérer',
-              value: '$pendingCount',
-              icon: Icons.pending_actions_rounded,
-              color: const Color(0xFFE77B32),
-            ),
-            DriverMetricCard(
-              label: 'En transit',
-              value: '$inTransitCount',
-              icon: Icons.directions_bike_rounded,
-              color: AppColors.navy,
-            ),
-            DriverMetricCard(
-              label: 'Complétées',
-              value: '$completedCount',
-              icon: Icons.task_alt_rounded,
-              color: AppColors.cyan,
-            ),
-          ],
-        ),
+        if (_todayMissions == null)
+          GridView.count(
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 1.15,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              DriverMetricCard(
+                label: 'Missions du jour',
+                value: '${_orders.length}',
+                icon: Icons.assignment_outlined,
+              ),
+              DriverMetricCard(
+                label: 'À récupérer',
+                value: '$pendingCount',
+                icon: Icons.pending_actions_rounded,
+                color: const Color(0xFFE77B32),
+              ),
+              DriverMetricCard(
+                label: 'En transit',
+                value: '$inTransitCount',
+                icon: Icons.directions_bike_rounded,
+                color: AppColors.navy,
+              ),
+              DriverMetricCard(
+                label: 'Complétées',
+                value: '$completedCount',
+                icon: Icons.task_alt_rounded,
+                color: AppColors.cyan,
+              ),
+            ],
+          )
+        else
+          StreamBuilder<List<Mission>>(
+            stream: _todayMissions,
+            builder: (context, snapshot) {
+              final counts = MissionCounts(snapshot.data ?? const []);
+              return GridView.count(
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 1.15,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  DriverMetricCard(
+                    label: 'Missions du jour',
+                    value: '${counts.total}',
+                    icon: Icons.assignment_outlined,
+                  ),
+                  DriverMetricCard(
+                    label: 'À faire',
+                    value: '${counts.toDo}',
+                    icon: Icons.pending_actions_rounded,
+                    color: const Color(0xFFE77B32),
+                  ),
+                  DriverMetricCard(
+                    label: 'En cours',
+                    value: '${counts.inProgress}',
+                    icon: Icons.directions_bike_rounded,
+                    color: AppColors.navy,
+                  ),
+                  DriverMetricCard(
+                    label: 'Terminées',
+                    value: '${counts.done}',
+                    icon: Icons.task_alt_rounded,
+                    color: AppColors.cyan,
+                  ),
+                ],
+              );
+            },
+          ),
         const SizedBox(height: 22),
         Container(
           padding: const EdgeInsets.all(18),
@@ -277,17 +419,100 @@ class _DriverInterfaceState extends State<DriverInterface> {
           onAction: () => setState(() => _selectedIndex = 1),
         ),
         const SizedBox(height: 10),
-        for (final order in _orders.take(2))
-          DeliveryOrderCard(
-            order: order,
-            onAdvanceStatus: () => _advanceOrderStatus(order),
-            onOpenLocker: () => _showUnlockDialog(order.lockerId),
+        if (_todayMissions == null)
+          for (final order in _orders.take(2))
+            DeliveryOrderCard(
+              order: order,
+              onAdvanceStatus: () => _advanceOrderStatus(order),
+              onOpenLocker: () => _showUnlockDialog(order.lockerId),
+            )
+        else
+          StreamBuilder<List<Mission>>(
+            stream: _todayMissions,
+            builder: (context, snapshot) {
+              // Next missions to handle: in progress first, then by time.
+              final open =
+                  (snapshot.data ?? const <Mission>[])
+                      .where((m) => !m.status.isFinal)
+                      .toList()
+                    ..sort((a, b) {
+                      if (a.status.isActive != b.status.isActive) {
+                        return a.status.isActive ? -1 : 1;
+                      }
+                      return a.timeWindowStart.compareTo(b.timeWindowStart);
+                    });
+              if (snapshot.hasData && open.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Center(
+                    child: Text(
+                      'Aucune mission en attente aujourd’hui.',
+                      style: TextStyle(color: AppColors.muted),
+                    ),
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  for (final mission in open.take(3))
+                    MissionTile(
+                      mission: mission,
+                      now: DateTime.now(),
+                      onTap: () => MissionDetailPage.open(
+                        context,
+                        missionId: mission.id,
+                        repository: _missionRepository,
+                        onOpenLocker: _showUnlockDialog,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
       ],
     );
   }
 
+  Widget _incidentsPage() {
+    final uid = _uid;
+    if (uid == null) {
+      return const Center(
+        child: Text(
+          'Les incidents nécessitent une connexion Firebase.',
+          style: TextStyle(color: AppColors.muted),
+        ),
+      );
+    }
+    return MyIncidentsPage(uid: uid, repository: IncidentRepository());
+  }
+
+  Widget _mapPage() {
+    final uid = _uid;
+    if (uid == null) {
+      return const Center(
+        child: Text(
+          'La carte nécessite une connexion Firebase.',
+          style: TextStyle(color: AppColors.muted),
+        ),
+      );
+    }
+    return DriverMapPage(
+      uid: uid,
+      missions: _missionRepository,
+      tracking: _tracking,
+      onOpenLocker: _showUnlockDialog,
+    );
+  }
+
   Widget _missionsPage() {
+    final uid = _uid;
+    if (uid != null) {
+      return MissionsListPage(
+        uid: uid,
+        repository: _missionRepository,
+        onOpenLocker: _showUnlockDialog,
+      );
+    }
     final filteredOrders = _orders.where((o) {
       final matchesSearch =
           o.id.toLowerCase().contains(_searchQuery.toLowerCase()) ||
@@ -335,7 +560,12 @@ class _DriverInterfaceState extends State<DriverInterface> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final cat in ['Toutes', 'À récupérer', 'En transit', 'Livrées'])
+              for (final cat in [
+                'Toutes',
+                'À récupérer',
+                'En transit',
+                'Livrées',
+              ])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -435,165 +665,48 @@ class _DriverInterfaceState extends State<DriverInterface> {
     );
   }
 
-  Widget _notificationsPage() => ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        children: [
-          const PageHeading(
-            title: 'Notifications',
-            subtitle: 'Alertes de livraison et dépôts casiers.',
-          ),
-          const SizedBox(height: 16),
-          _notifItem(
-            'Nouvelle mission assignée : CMD-101',
-            'Récupération linge Casier C-024 (A-204)',
-            'Il y a 10 min',
-            Icons.assignment_ind_outlined,
-            AppColors.cyan,
-          ),
-          _notifItem(
-            'Casier C-031 verrouillé par livreur',
-            'Dépôt de linge propre confirmé',
-            'Aujourd’hui · 11:30',
-            Icons.lock_rounded,
-            AppColors.navy,
-          ),
-          _notifItem(
-            'Rappel : Récupération EcoClean Laundry',
-            '3 sacs de linge prêts pour livraison retour',
-            'Aujourd’hui · 09:15',
-            Icons.local_laundry_service_outlined,
-            const Color(0xFFE77B32),
-          ),
-        ],
+  Widget _notificationsPage() {
+    final live = _live;
+    if (live == null) {
+      return const _OfflineNotice(
+        title: 'Notifications',
+        text: 'Connectez-vous avec Firebase pour recevoir vos notifications.',
       );
+    }
+    return DriverNotificationsView(
+      data: live,
+      onOpenMission: (id) => MissionDetailPage.open(
+        context,
+        missionId: id,
+        repository: _missionRepository,
+        onOpenLocker: _showUnlockDialog,
+      ),
+    );
+  }
 
-  Widget _notifItem(
-    String title,
-    String desc,
-    String time,
-    IconData icon,
-    Color color,
-  ) =>
-      Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(15),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.line),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      color: AppColors.navy,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    desc,
-                    style:
-                        const TextStyle(color: AppColors.muted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    time,
-                    style:
-                        const TextStyle(color: AppColors.muted, fontSize: 10),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+  Widget _profilePage() {
+    final live = _live;
+    if (live == null) {
+      return const _OfflineNotice(
+        title: 'Mon profil livreur',
+        text: 'Connectez-vous avec Firebase pour voir votre profil.',
       );
-
-  Widget _profilePage() => ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        children: [
-          const PageHeading(
-            title: 'Mon profil livreur',
-            subtitle: 'Informations professionnelles et zone de service.',
-          ),
-          const SizedBox(height: 24),
-          const CircleAvatar(
-            radius: 38,
-            backgroundColor: AppColors.navy,
-            child: Icon(
-              Icons.local_shipping_rounded,
-              color: Colors.white,
-              size: 36,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Center(
-            child: Text(
-              _driver.name,
-              style: const TextStyle(
-                color: AppColors.navy,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
+    }
+    return DriverProfileView(
+      data: live,
+      fallbackName: widget.userName ?? 'Livreur',
+      showZoneCard: const DriverZoneRepository().available,
+      onOpenContract: DriverContractRepository().available
+          ? () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    DriverContractPage(repository: DriverContractRepository()),
               ),
-            ),
-          ),
-          Center(
-            child: Text(
-              'Livreur ResiDry · ${_driver.id}',
-              style: const TextStyle(color: AppColors.muted),
-            ),
-          ),
-          const SizedBox(height: 20),
-          DetailTile(
-            label: 'Véhicule',
-            value: _driver.vehicleType,
-            icon: Icons.two_wheeler_rounded,
-          ),
-          const SizedBox(height: 10),
-          DetailTile(
-            label: 'Zone assignée',
-            value: _driver.assignedZone,
-            icon: Icons.apartment_rounded,
-          ),
-          const SizedBox(height: 10),
-          DetailTile(
-            label: 'Note de service',
-            value: '${_driver.rating} / 5.0 ⭐',
-            icon: Icons.star_outline_rounded,
-            color: AppColors.cyan,
-          ),
-          const SizedBox(height: 10),
-          DetailTile(
-            label: 'Courses effectuées',
-            value: '${_driver.deliveriesCompleted} livraisons',
-            icon: Icons.task_alt_rounded,
-          ),
-          const SizedBox(height: 24),
-          OutlinedButton.icon(
-            onPressed: _logout,
-            icon: const Icon(Icons.logout_rounded, color: Colors.red),
-            label: const Text(
-              'Se déconnecter',
-              style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700),
-            ),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              side: const BorderSide(color: Colors.red),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-          ),
-        ],
-      );
+            )
+          : null,
+      onLogout: _logout,
+    );
+  }
 
   Future<void> _logout() async {
     final confirm = await showDialog<bool>(
@@ -618,6 +731,8 @@ class _DriverInterfaceState extends State<DriverInterface> {
     );
 
     if (confirm == true && mounted) {
+      await _tracking.stop();
+      if (!mounted) return;
       setState(() => _isOnDuty = false);
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
@@ -636,7 +751,9 @@ class _DriverInterfaceState extends State<DriverInterface> {
         _ => 'Livré',
       };
     });
-    _showMessage('Statut de la commande ${order.id} mis à jour : ${order.status}');
+    _showMessage(
+      'Statut de la commande ${order.id} mis à jour : ${order.status}',
+    );
   }
 
   Future<void> _showUnlockDialog(String lockerId) async {
@@ -685,4 +802,17 @@ class _DriverInterfaceState extends State<DriverInterface> {
       SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
     );
   }
+}
+
+class _OfflineNotice extends StatelessWidget {
+  const _OfflineNotice({required this.title, required this.text});
+
+  final String title;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+    children: [PageHeading(title: title, subtitle: text)],
+  );
 }

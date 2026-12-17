@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../domain/tunisian_phone.dart';
 import '../widgets/auth_buttons.dart';
 import '../widgets/auth_divider.dart';
 import '../widgets/auth_heading.dart';
@@ -16,6 +17,7 @@ class SignUpPage extends StatelessWidget {
     required this.nameController,
     required this.emailController,
     required this.passwordController,
+    required this.phoneController,
     required this.selectedRole,
     required this.onRoleChanged,
     required this.onSignUp,
@@ -30,6 +32,7 @@ class SignUpPage extends StatelessWidget {
   final TextEditingController nameController;
   final TextEditingController emailController;
   final TextEditingController passwordController;
+  final TextEditingController phoneController;
   final String selectedRole;
   final ValueChanged<String> onRoleChanged;
   final VoidCallback onSignUp;
@@ -114,6 +117,20 @@ class SignUpPage extends StatelessWidget {
             if (role != null) onRoleChanged(role);
           },
         ),
+        if (selectedRole == 'Livreur') ...[
+          const SizedBox(height: 15),
+          AuthTextField(
+            fieldKey: const ValueKey('sign-up-phone'),
+            label: 'Numéro de téléphone',
+            hint: '22 123 456',
+            icon: Icons.phone_iphone_rounded,
+            prefixText: '${TunisianPhone.prefix} ',
+            keyboardType: TextInputType.phone,
+            inputFormatters: const [TunisianPhoneInputFormatter()],
+            helperText: 'Numéro mobile tunisien uniquement. Il sert à vous joindre pendant les livraisons.',
+            controller: phoneController,
+          ),
+        ],
         const SizedBox(height: 12),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
