@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../auth/presentation/auth_screen.dart';
@@ -9,8 +12,10 @@ import '../domain/models/societe_lavage.dart';
 import '../domain/models/programme_lavage.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'pages/machine_detail_page.dart';
+import 'pages/maintenance_report_page.dart';
 import 'widgets/machine_card.dart';
 import 'widgets/machine_form_dialog.dart';
+import 'widgets/maintenance_report_generator_sheet.dart';
 import 'widgets/programme_selector_sheet.dart';
 
 class SocieteInterface extends StatefulWidget {
@@ -28,12 +33,98 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
   late final List<LavageOrder> _orders;
   String _machineFilter = 'Toutes';
   bool _isAtelierOpen = true;
+  Timer? _cycleTimer;
+  final Map<String, int> _remainingSeconds = {};
+  final Map<String, int> _totalSeconds = {};
 
   @override
   void initState() {
     super.initState();
     _currentSociete = LaundryRepository.instance.findSocieteForUser(widget.userName);
     _orders = List<LavageOrder>.of(initialLavageOrders);
+    _cycleTimer = Timer.periodic(const Duration(seconds: 1), (_) => _tickMachineCycles());
+  }
+
+  @override
+  void dispose() {
+    _cycleTimer?.cancel();
+    super.dispose();
+  }
+
+  void _tickMachineCycles() {
+    if (!mounted) return;
+    bool changed = false;
+    final updatedMachines = _currentSociete.machines.map((machine) {
+      if (machine.statut == 'En cycle' && machine.tempsRestantMinutes > 0) {
+        changed = true;
+        final currentSec = _remainingSeconds.putIfAbsent(
+          machine.id,
+          () => machine.tempsRestantMinutes * 60,
+        );
+        final totalSec = _totalSeconds.putIfAbsent(
+          machine.id,
+          () => currentSec > 0 ? currentSec : 60,
+        );
+        final nextSec = currentSec - 1;
+        _remainingSeconds[machine.id] = nextSec;
+
+        if (nextSec == 300 || nextSec == 60) {
+          final mins = nextSec ~/ 60;
+          HapticFeedback.vibrate();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '⏰ Le cycle de "${machine.nom}" se termine dans $mins min !',
+              ),
+              backgroundColor: Colors.orange.shade800,
+            ),
+          );
+        }
+
+        if (nextSec <= 0) {
+          _remainingSeconds.remove(machine.id);
+          _totalSeconds.remove(machine.id);
+          HapticFeedback.vibrate();
+          final nextCycles = machine.nombreCycles + 1;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                nextCycles >= 3
+                    ? '⚠️ Maintenance préventive recommandée pour "${machine.nom}" ($nextCycles cycles) !'
+                    : '✅ Cycle terminé pour "${machine.nom}". Machine disponible !',
+              ),
+              backgroundColor: nextCycles >= 3
+                  ? Colors.orange.shade800
+                  : Colors.green.shade700,
+            ),
+          );
+          return machine.copyWith(
+            statut: 'Disponible',
+            progressionCycle: 0.0,
+            tempsRestantMinutes: 0,
+            nombreCycles: nextCycles,
+            programmeActuel: null,
+          );
+        }
+
+        final nextProgress = (1.0 - (nextSec / totalSec)).clamp(0.01, 0.99);
+        final nextMinutes = (nextSec / 60).ceil();
+        return machine.copyWith(
+          tempsRestantMinutes: nextMinutes,
+          progressionCycle: nextProgress,
+        );
+      } else {
+        _remainingSeconds.remove(machine.id);
+        _totalSeconds.remove(machine.id);
+      }
+      return machine;
+    }).toList();
+
+    if (changed) {
+      final updatedSociete = _currentSociete.copyWith(machines: updatedMachines);
+      LaundryRepository.instance.updateSociete(updatedSociete);
+      setState(() => _currentSociete = updatedSociete);
+    }
   }
 
   void _switchCompany(SocieteLavage societe) {
@@ -132,10 +223,12 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
       final index = updatedMachines.indexWhere((m) => m.id == machine.id);
       if (index == -1) return;
 
+      final nextCycles = machine.nombreCycles + 1;
       updatedMachines[index] = machine.copyWith(
         statut: 'Disponible',
         progressionCycle: 0.0,
         tempsRestantMinutes: 0,
+        nombreCycles: nextCycles,
         programmeActuel: null,
       );
 
@@ -145,8 +238,13 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Cycle terminé pour "${machine.nom}". Machine à nouveau disponible !'),
-          backgroundColor: Colors.green.shade700,
+          content: Text(
+            nextCycles >= 3
+                ? '⚠️ Maintenance préventive recommandée pour "${machine.nom}" ($nextCycles cycles) !'
+                : 'Cycle terminé pour "${machine.nom}". Machine à nouveau disponible !',
+          ),
+          backgroundColor:
+              nextCycles >= 3 ? Colors.orange.shade800 : Colors.green.shade700,
         ),
       );
     } else {
@@ -491,6 +589,26 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
     );
   }
 
+  Future<void> _openAiMaintenanceFlow(Machine machine) async {
+    final report = await MaintenanceReportGeneratorSheet.show(
+      context,
+      machine: machine,
+      societe: _currentSociete,
+    );
+    if (report == null || !mounted) return;
+
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MaintenanceReportPage(
+          report: report,
+          onApplyRecommendedStatus: (newStatus) {
+            _changeMachineStatusQuick(machine, newStatus);
+          },
+        ),
+      ),
+    );
+  }
+
   void _logout() {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
@@ -665,11 +783,11 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
             ),
             const Divider(height: 1, color: AppColors.line),
 
-            // Atelier Switcher (if user wants to test other partner pressings during demo)
+            // Current company badge (each company only accesses its own atelier)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: AppColors.cream,
                   borderRadius: BorderRadius.circular(12),
@@ -677,33 +795,19 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.swap_horiz_rounded, size: 18, color: AppColors.navy),
+                    const Icon(Icons.storefront_rounded, size: 18, color: AppColors.navy),
                     const SizedBox(width: 8),
                     const Text('Atelier :', style: TextStyle(fontSize: 12, color: AppColors.muted)),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _currentSociete.id,
-                          isExpanded: true,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.navy,
-                          ),
-                          items: LaundryRepository.instance.societes.map((s) {
-                            return DropdownMenuItem(
-                              value: s.id,
-                              child: Text(s.nom, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            );
-                          }).toList(),
-                          onChanged: (selectedId) {
-                            if (selectedId != null) {
-                              final found = LaundryRepository.instance.societes
-                                  .firstWhere((s) => s.id == selectedId);
-                              _switchCompany(found);
-                            }
-                          },
+                      child: Text(
+                        _currentSociete.nom,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.navy,
                         ),
                       ),
                     ),
@@ -870,14 +974,19 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Mon Parc de Machines',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.navy,
+                const Expanded(
+                  child: Text(
+                    'Mon Parc de Machines',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.navy,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -969,6 +1078,7 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
                       MaterialPageRoute<void>(
                         builder: (_) => MachineDetailPage(
                           machine: machine,
+                          societe: _currentSociete,
                           onMachineUpdated: (updated) {
                             final list = List<Machine>.of(_currentSociete.machines);
                             final i = list.indexWhere((m) => m.id == updated.id);
@@ -984,6 +1094,7 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
                   onEdit: () => _addOrEditMachine(machine),
                   onDelete: () => _deleteMachine(machine),
                   onToggleCycle: () => _toggleMachineCycle(machine),
+                  onGenerateReport: () => _openAiMaintenanceFlow(machine),
                 ),
                 // Direct Action Bar under card to easily change status/cycle
                 _quickActionBarForMachine(machine),
@@ -1132,61 +1243,7 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
   }
 
   Widget _quickActionBarForMachine(Machine machine) {
-    return Container(
-      margin: const EdgeInsets.only(top: 2, bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.line.withValues(alpha: 0.7)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            'Statut: ${machine.statut}',
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.navy),
-          ),
-          Wrap(
-            spacing: 6,
-            children: [
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  side: const BorderSide(color: AppColors.navy),
-                ),
-                icon: const Icon(Icons.tune_rounded, size: 14, color: AppColors.navy),
-                label: const Text('Modifier statut', style: TextStyle(fontSize: 11, color: AppColors.navy)),
-                onPressed: () => _showChangeStatusDialog(machine),
-              ),
-              if (machine.statut != 'En cycle')
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: AppColors.navy,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  ),
-                  icon: const Icon(Icons.play_arrow_rounded, size: 14),
-                  label: const Text('Démarrer cycle', style: TextStyle(fontSize: 11)),
-                  onPressed: () => _toggleMachineCycle(machine),
-                )
-              else
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: Colors.green.shade700,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  ),
-                  icon: const Icon(Icons.check_rounded, size: 14),
-                  label: const Text('Fin de cycle', style: TextStyle(fontSize: 11)),
-                  onPressed: () => _toggleMachineCycle(machine),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
+    return const SizedBox.shrink();
   }
 
   // -------------------------------------------------------------
@@ -1662,6 +1719,7 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
             ),
             color: Colors.white,
             child: ListTile(
+              onTap: () => _openAiMaintenanceFlow(m),
               leading: Icon(
                 Icons.memory_rounded,
                 color: m.santeIot >= 90 ? Colors.green.shade700 : Colors.orange.shade700,
@@ -1671,13 +1729,28 @@ class _SocieteInterfaceState extends State<SocieteInterface> {
                 'Temp: ${m.temperatureC}°C · Vibrations: ${m.vibrationLevel} m/s² · ${m.consommationKwh} kWh',
                 style: const TextStyle(fontSize: 11, color: AppColors.muted),
               ),
-              trailing: Text(
-                'IoT ${m.santeIot}%',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                  color: m.santeIot >= 90 ? Colors.green.shade700 : Colors.orange.shade700,
-                ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'IoT ${m.santeIot}%',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: m.santeIot >= 90 ? Colors.green.shade700 : Colors.orange.shade700,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'Générer rapport IA',
+                    onPressed: () => _openAiMaintenanceFlow(m),
+                    icon: const Icon(
+                      Icons.auto_awesome_rounded,
+                      color: Color(0xFF7C3AED),
+                      size: 20,
+                    ),
+                  ),
+                ],
               ),
             ),
           );

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
+import '../data/company_invitation_service.dart';
 import '../data/sample_laundry_data.dart';
 import '../domain/models/societe_lavage.dart';
 import 'pages/societe_detail_page.dart';
@@ -26,11 +27,12 @@ class _SocietesLavagePageState extends State<SocietesLavagePage> {
   String _statusFilter = 'Tous';
 
   void _addOrEditSociete([SocieteLavage? societe]) {
+    final messenger = ScaffoldMessenger.of(context);
     showDialog<void>(
       context: context,
-      builder: (context) => SocieteFormDialog(
+      builder: (dialogContext) => SocieteFormDialog(
         societe: societe,
-        onSave: (savedSociete) {
+        onSave: (savedSociete) async {
           setState(() {
             final index = _societes.indexWhere((s) => s.id == savedSociete.id);
             if (index != -1) {
@@ -41,16 +43,33 @@ class _SocietesLavagePageState extends State<SocietesLavagePage> {
           });
           LaundryRepository.instance.updateSociete(savedSociete);
 
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                societe == null
-                    ? 'Société partenaire ajoutée avec succès !'
-                    : 'Informations de la société mises à jour !',
+          if (societe == null && savedSociete.email.trim().isNotEmpty) {
+            final result =
+                await CompanyInvitationService.instance.createCompanyAndInvite(
+              societe: savedSociete,
+            );
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  result.message ??
+                      'Société partenaire ajoutée avec succès !',
+                ),
+                backgroundColor:
+                    result.success ? AppColors.navy : Colors.orange.shade800,
               ),
-              backgroundColor: AppColors.navy,
-            ),
-          );
+            );
+          } else {
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  societe == null
+                      ? 'Société partenaire ajoutée avec succès !'
+                      : 'Informations de la société mises à jour !',
+                ),
+                backgroundColor: AppColors.navy,
+              ),
+            );
+          }
         },
       ),
     );

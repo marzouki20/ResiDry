@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../database/database.dart';
 import '../domain/models/machine.dart';
 import '../domain/models/societe_lavage.dart';
@@ -216,6 +218,13 @@ class LaundryRepository {
     }
     // Persistance SQLite
     AppDatabase.instance.saveSociete(updated);
+    // Sync machines to Firestore
+    for (final machine in updated.machines) {
+      FirebaseFirestore.instance
+          .collection('machines')
+          .doc(machine.id)
+          .set(machine.toMap());
+    }
   }
 
   void deleteSociete(String id) {
@@ -225,6 +234,10 @@ class LaundryRepository {
   }
 
   void saveMachine(Machine machine) {
+    FirebaseFirestore.instance
+        .collection('machines')
+        .doc(machine.id)
+        .set(machine.toMap());
     final sIndex = societes.indexWhere((s) => s.id == machine.societeId);
     if (sIndex != -1) {
       final s = societes[sIndex];

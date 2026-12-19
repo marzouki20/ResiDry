@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../features/laundry_companies/data/sample_laundry_data.dart';
 import '../features/laundry_companies/domain/models/machine.dart';
+import '../features/laundry_companies/domain/models/maintenance_report.dart';
 import '../features/laundry_companies/domain/models/societe_lavage.dart';
 import '../features/residents/mock/residents_mock_data.dart';
 import '../models/residence.dart';
@@ -15,6 +16,16 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   Database? _database;
+  String? _overrideDbPath;
+
+  /// Configures an isolated database path (e.g. `inMemoryDatabasePath`) for tests.
+  Future<void> configurePathForTesting(String path) async {
+    if (_database != null) {
+      await _database!.close();
+      _database = null;
+    }
+    _overrideDbPath = path;
+  }
 
   Future<Database> get database async {
     if (_database != null) {
@@ -25,12 +36,17 @@ class AppDatabase {
       databaseFactory = databaseFactoryFfi;
     }
 
-    final databasePath = await getDatabasesPath();
-    final path = '$databasePath/residry.db';
+    final String path;
+    if (_overrideDbPath != null) {
+      path = _overrideDbPath!;
+    } else {
+      final databasePath = await getDatabasesPath();
+      path = '$databasePath/residry.db';
+    }
 
     _database = await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: (database, _) async {
         await _createUsersTable(database);
         await _createSocietesTable(database);
@@ -40,6 +56,7 @@ class AppDatabase {
         await _createResidencesTable(database);
         await _seedResidents(database);
         await _seedResidences(database);
+        await _createMaintenanceReportsTable(database);
       },
       onUpgrade: (database, oldVersion, _) async {
         if (oldVersion < 2) {
@@ -65,6 +82,9 @@ class AppDatabase {
           } catch (_) {}
           await _createResidencesTable(database);
           await _seedResidences(database);
+        }
+        if (oldVersion < 6) {
+          await _createMaintenanceReportsTable(database);
         }
       },
     );
@@ -275,6 +295,70 @@ class AppDatabase {
   Future<void> deleteMachine(String machineId) async {
     final db = await database;
     await db.delete('machines', where: 'id = ?', whereArgs: [machineId]);
+  }
+
+  // -------------------------------------------------------------
+  // MAINTENANCE REPORTS CRUD (SQLite Persistance)
+  // -------------------------------------------------------------
+  Future<void> _createMaintenanceReportsTable(Database database) async {
+    await database.execute('''
+      CREATE TABLE IF NOT EXISTS maintenance_reports (
+        reportId TEXT PRIMARY KEY,
+        machineId TEXT NOT NULL,
+        societeId TEXT NOT NULL,
+        machineName TEXT NOT NULL,
+        machineType TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        healthScore INTEGER NOT NULL,
+        riskScore INTEGER NOT NULL,
+        generatedAt TEXT NOT NULL,
+        reportJson TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> saveMaintenanceReport(MaintenanceReport report) async {
+    final db = await database;
+    await db.insert(
+      'maintenance_reports',
+      report.toDbMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<MaintenanceReport>> getMaintenanceReportsForMachine(
+    String machineId,
+  ) async {
+    final db = await database;
+    final rows = await db.query(
+      'maintenance_reports',
+      where: 'machineId = ?',
+      whereArgs: [machineId],
+      orderBy: 'generatedAt DESC',
+    );
+    return rows.map(MaintenanceReport.fromDbMap).toList();
+  }
+
+  Future<List<MaintenanceReport>> getMaintenanceReportsForSociete(
+    String societeId,
+  ) async {
+    final db = await database;
+    final rows = await db.query(
+      'maintenance_reports',
+      where: 'societeId = ?',
+      whereArgs: [societeId],
+      orderBy: 'generatedAt DESC',
+    );
+    return rows.map(MaintenanceReport.fromDbMap).toList();
+  }
+
+  Future<void> deleteMaintenanceReport(String reportId) async {
+    final db = await database;
+    await db.delete(
+      'maintenance_reports',
+      where: 'reportId = ?',
+      whereArgs: [reportId],
+    );
   }
 
   // -------------------------------------------------------------

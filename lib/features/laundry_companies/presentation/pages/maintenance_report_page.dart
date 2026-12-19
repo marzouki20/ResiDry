@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 import '../../../../core/services/ai_maintenance_report_service.dart';
 import '../../../../core/theme/app_theme.dart';
@@ -72,23 +74,117 @@ class _MaintenanceReportPageState extends State<MaintenanceReportPage> {
   }
 
   Future<void> _shareWhatsApp() async {
-    final text = _report.toFormattedShareText();
-    final uri = Uri.parse(
-      'https://wa.me/?text=${Uri.encodeComponent(text)}',
-    );
     try {
-      final launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
+      final doc = pw.Document();
+      const navy = PdfColor.fromInt(0xFF1E293B);
+      const accent = PdfColor.fromInt(0xFF0EA5E9);
+      const lightBg = PdfColor.fromInt(0xFFF8FAFC);
+
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(28),
+          build: (pw.Context context) {
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Container(
+                  width: double.infinity,
+                  padding: const pw.EdgeInsets.all(18),
+                  decoration: const pw.BoxDecoration(
+                    color: navy,
+                    borderRadius: pw.BorderRadius.all(pw.Radius.circular(10)),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'RAPPORT DE MAINTENANCE',
+                        style: pw.TextStyle(
+                          color: PdfColors.white,
+                          fontSize: 18,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                      pw.SizedBox(height: 4),
+                      pw.Text(
+                        _report.societeNom,
+                        style: const pw.TextStyle(
+                          color: accent,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.SizedBox(height: 16),
+                pw.Container(
+                  width: double.infinity,
+                  padding: const pw.EdgeInsets.all(14),
+                  decoration: pw.BoxDecoration(
+                    color: lightBg,
+                    border: pw.Border.all(color: PdfColors.grey300),
+                    borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
+                  ),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'Machine : ${_report.machineNom}',
+                        style: pw.TextStyle(
+                          fontSize: 13,
+                          fontWeight: pw.FontWeight.bold,
+                          color: navy,
+                        ),
+                      ),
+                      pw.SizedBox(height: 4),
+                      pw.Text(
+                        'Type : ${_report.machineType}',
+                        style: const pw.TextStyle(fontSize: 11, color: PdfColors.grey700),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.SizedBox(height: 16),
+                pw.Text(
+                  'Détails & Diagnostic IA',
+                  style: pw.TextStyle(
+                    fontSize: 14,
+                    fontWeight: pw.FontWeight.bold,
+                    color: navy,
+                  ),
+                ),
+                pw.Divider(color: accent, thickness: 1.5),
+                pw.SizedBox(height: 8),
+                pw.Text(
+                  _report.toFormattedShareText(),
+                  style: const pw.TextStyle(
+                    fontSize: 11,
+                    lineSpacing: 4,
+                    color: PdfColors.grey900,
+                  ),
+                ),
+                pw.Spacer(),
+                pw.Divider(color: PdfColors.grey300),
+                pw.Text(
+                  'Généré automatiquement par ResiDry',
+                  style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600),
+                ),
+              ],
+            );
+          },
+        ),
       );
-      if (!launched) {
-        await launchUrl(uri, mode: LaunchMode.platformDefault);
-      }
+      final bytes = await doc.save();
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'rapport_maintenance_${_report.machineNom.replaceAll(' ', '_')}.pdf',
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Impossible d’ouvrir WhatsApp sur cet appareil.'),
+            content: Text('Impossible de générer ou partager le PDF.'),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -202,25 +298,6 @@ class _MaintenanceReportPageState extends State<MaintenanceReportPage> {
 
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.navy,
-                    side: const BorderSide(color: AppColors.navy),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  onPressed: _copyReport,
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                  label: const Text(
-                    'Copier',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(

@@ -52,6 +52,8 @@ dependencies:
   image: ^4.13.1
   location: ^10.0.2
   crypto: ^3.0.8
+  pdf: ^3.11.3
+  printing: ^5.14.2
 
 dev_dependencies:
   flutter_test:

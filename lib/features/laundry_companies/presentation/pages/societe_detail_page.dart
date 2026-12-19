@@ -4,7 +4,9 @@ import '../../domain/models/machine.dart';
 import '../../domain/models/societe_lavage.dart';
 import '../widgets/machine_card.dart';
 import '../widgets/machine_form_dialog.dart';
+import '../widgets/maintenance_report_generator_sheet.dart';
 import 'machine_detail_page.dart';
+import 'maintenance_report_page.dart';
 
 class SocieteDetailPage extends StatefulWidget {
   const SocieteDetailPage({
@@ -296,6 +298,7 @@ class _SocieteDetailPageState extends State<SocieteDetailPage> {
                       MaterialPageRoute<void>(
                         builder: (_) => MachineDetailPage(
                           machine: machine,
+                          societe: _currentSociete,
                           onMachineUpdated: (updatedM) {
                             final updatedMs = _currentSociete.machines
                                 .map((m) => m.id == updatedM.id ? updatedM : m)
@@ -312,6 +315,37 @@ class _SocieteDetailPageState extends State<SocieteDetailPage> {
                   onEdit: () => _addOrEditMachine(machine),
                   onDelete: () => _deleteMachine(machine),
                   onToggleCycle: () => _toggleMachineCycle(machine),
+                  onGenerateReport: () async {
+                    final report = await MaintenanceReportGeneratorSheet.show(
+                      context,
+                      machine: machine,
+                      societe: _currentSociete,
+                    );
+                    if (report == null || !context.mounted) return;
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => MaintenanceReportPage(
+                          report: report,
+                          onApplyRecommendedStatus: (newStatus) {
+                            final updatedMs = _currentSociete.machines.map((m) {
+                              if (m.id != machine.id) return m;
+                              return m.copyWith(
+                                statut: newStatus,
+                                progressionCycle:
+                                    newStatus == 'En cycle' ? 0.2 : 0.0,
+                                tempsRestantMinutes:
+                                    newStatus == 'En cycle' ? 30 : 0,
+                              );
+                            }).toList();
+                            final updatedS =
+                                _currentSociete.copyWith(machines: updatedMs);
+                            setState(() => _currentSociete = updatedS);
+                            widget.onSocieteUpdated(updatedS);
+                          },
+                        ),
+                      ),
+                    );
+                  },
                 );
               }),
           ],

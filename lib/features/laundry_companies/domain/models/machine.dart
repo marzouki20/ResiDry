@@ -11,8 +11,11 @@ class Machine {
   double vibrationLevel;
   double consommationKwh;
   int santeIot; // 0 à 100
+  int nombreCycles;
 
   String? programmeActuel; // Ex: 'Éco 30°C'
+
+  bool get needsMaintenance => nombreCycles >= 3;
 
   Machine({
     required this.id,
@@ -27,6 +30,7 @@ class Machine {
     this.vibrationLevel = 1.2,
     this.consommationKwh = 1.5,
     this.santeIot = 95,
+    this.nombreCycles = 0,
     this.programmeActuel,
   });
 
@@ -43,6 +47,7 @@ class Machine {
     double? vibrationLevel,
     double? consommationKwh,
     int? santeIot,
+    int? nombreCycles,
     String? programmeActuel,
   }) {
     return Machine(
@@ -58,6 +63,7 @@ class Machine {
       vibrationLevel: vibrationLevel ?? this.vibrationLevel,
       consommationKwh: consommationKwh ?? this.consommationKwh,
       santeIot: santeIot ?? this.santeIot,
+      nombreCycles: nombreCycles ?? this.nombreCycles,
       programmeActuel: programmeActuel ?? this.programmeActuel,
     );
   }

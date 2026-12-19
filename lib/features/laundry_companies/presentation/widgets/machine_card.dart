@@ -10,6 +10,7 @@ class MachineCard extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onToggleCycle,
+    this.onGenerateReport,
   });
 
   final Machine machine;
@@ -17,6 +18,7 @@ class MachineCard extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onToggleCycle;
+  final VoidCallback? onGenerateReport;
 
   Color get _statusColor {
     switch (machine.statut) {
@@ -256,6 +258,19 @@ class MachineCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
 
+                  if (onGenerateReport != null)
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Rapport Maintenance IA',
+                      onPressed: onGenerateReport,
+                      icon: const Icon(
+                        Icons.auto_awesome_rounded,
+                        color: Color(0xFF7C3AED),
+                        size: 22,
+                      ),
+                    ),
+
                   // Quick Cycle Start/Stop Button
                   IconButton(
                     constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
@@ -280,11 +295,27 @@ class MachineCard extends StatelessWidget {
                     constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                     icon: const Icon(Icons.more_vert_rounded, color: AppColors.muted),
                     onSelected: (val) {
+                      if (val == 'report') onGenerateReport?.call();
                       if (val == 'edit') onEdit();
                       if (val == 'delete') onDelete();
                       if (val == 'details') onTap();
                     },
                     itemBuilder: (context) => [
+                      if (onGenerateReport != null)
+                        const PopupMenuItem(
+                          value: 'report',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 18,
+                                color: Color(0xFF7C3AED),
+                              ),
+                              SizedBox(width: 8),
+                              Text('Rapport Maintenance IA'),
+                            ],
+                          ),
+                        ),
                       const PopupMenuItem(
                         value: 'details',
                         child: Row(

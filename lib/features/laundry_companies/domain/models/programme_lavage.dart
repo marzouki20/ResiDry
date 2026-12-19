@@ -58,6 +58,17 @@ class ProgrammeLavage {
       typeRecommande: 'Soie, Laine & Voiles',
     ),
     ProgrammeLavage(
+      id: 'test_2min',
+      nom: 'Test Rapide (2 min)',
+      description: 'Cycle court de démonstration pour tester le chronomètre et la notification.',
+      dureeMinutes: 2,
+      consommationKwh: 0.1,
+      temperatureC: 30.0,
+      icon: Icons.timer_rounded,
+      couleur: Color(0xFF0EA5E9),
+      typeRecommande: 'Test & Démo',
+    ),
+    ProgrammeLavage(
       id: 'sechage_express',
       nom: 'Séchage Rapide Express',
       description: 'Turbine haute performance avec flux thermique pulsé.',

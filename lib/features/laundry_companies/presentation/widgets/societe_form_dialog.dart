@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/ai_company_description_service.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../domain/models/societe_lavage.dart';
 
@@ -17,6 +18,7 @@ class SocieteFormDialog extends StatefulWidget {
 }
 
 class _SocieteFormDialogState extends State<SocieteFormDialog> {
+  static const _aiColor = Color(0xFF7C3AED);
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nomController;
   late final TextEditingController _adresseController;
@@ -25,6 +27,7 @@ class _SocieteFormDialogState extends State<SocieteFormDialog> {
   late final TextEditingController _capaciteController;
   late final TextEditingController _descriptionController;
   late String _statut;
+  bool _isGeneratingAi = false;
 
   @override
   void initState() {
@@ -49,6 +52,75 @@ class _SocieteFormDialogState extends State<SocieteFormDialog> {
     _capaciteController.dispose();
     _descriptionController.dispose();
     super.dispose();
+  }
+
+  Future<void> _generateAiDescription() async {
+    final nom = _nomController.text.trim();
+    if (nom.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Veuillez d\'abord saisir le nom de la société.'),
+          backgroundColor: Colors.orangeAccent,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isGeneratingAi = true);
+
+    try {
+      final generated =
+          await AiCompanyDescriptionService.instance.generateDescription(
+        nom: nom,
+        adresse: _adresseController.text.trim(),
+        capacite: _capaciteController.text.trim(),
+        statut: _statut,
+        telephone: _telephoneController.text.trim(),
+        email: _emailController.text.trim(),
+      );
+
+      if (mounted) {
+        setState(() {
+          _descriptionController.text = generated;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                Icon(Icons.auto_awesome, color: Colors.amber, size: 20),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Description générée par l\'IA avec succès !',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: AppColors.navy,
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Impossible de générer la description pour le moment.'),
+            backgroundColor: Colors.redAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isGeneratingAi = false);
+      }
+    }
   }
 
   void _submit() {
@@ -338,14 +410,114 @@ class _SocieteFormDialogState extends State<SocieteFormDialog> {
                 ),
               const SizedBox(height: 14),
 
-              // Description
-              TextFormField(
-                controller: _descriptionController,
-                maxLines: 2,
-                decoration: _buildInputDecoration(
-                  label: 'Description / Notes',
-                  icon: Icons.description_rounded,
-                ),
+              // Description avec Assistant IA
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      const Text(
+                        'Description / Notes',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.navy,
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _isGeneratingAi ? null : _generateAiDescription,
+                        borderRadius: BorderRadius.circular(20),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 250),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _isGeneratingAi
+                                ? _aiColor.withValues(alpha: 0.15)
+                                : _aiColor.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: _isGeneratingAi
+                                  ? _aiColor
+                                  : _aiColor.withValues(alpha: 0.3),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_isGeneratingAi)
+                                const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: _aiColor,
+                                  ),
+                                )
+                              else
+                                const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 14,
+                                  color: _aiColor,
+                                ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  _isGeneratingAi
+                                      ? 'Génération...'
+                                      : 'Générer avec l\'IA',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: _aiColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    controller: _descriptionController,
+                    maxLines: 3,
+                    decoration: _buildInputDecoration(
+                      label: 'Description de la société',
+                      icon: Icons.description_rounded,
+                      suffixIcon: Tooltip(
+                        message: 'Générer le texte par IA selon le formulaire',
+                        child: IconButton(
+                          icon: _isGeneratingAi
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: _aiColor,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  color: _aiColor,
+                                  size: 20,
+                                ),
+                          onPressed:
+                              _isGeneratingAi ? null : _generateAiDescription,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 22),
 
@@ -384,11 +556,13 @@ class _SocieteFormDialogState extends State<SocieteFormDialog> {
   InputDecoration _buildInputDecoration({
     required String label,
     required IconData icon,
+    Widget? suffixIcon,
   }) {
     return InputDecoration(
       labelText: label,
       labelStyle: const TextStyle(fontSize: 13, color: AppColors.muted),
       prefixIcon: Icon(icon, size: 20, color: AppColors.navy),
+      suffixIcon: suffixIcon,
       filled: true,
       fillColor: AppColors.cream.withValues(alpha: 0.5),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
