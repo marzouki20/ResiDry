@@ -1,0 +1,127 @@
+/// French source text -> (English, Arabic).
+const laundryTranslations = <String, (String, String)>{
+  'Actualiser': ('Refresh', 'تحديث'),
+  'Ajouter': ('Add', 'إضافة'),
+  'Annuler': ('Cancel', 'إلغاء'),
+  'Aucun changement enregistré.': (
+    'No change recorded.',
+    'لا توجد تغييرات مسجلة.',
+  ),
+  'Aucun compte résident associé.': (
+    'No resident account linked.',
+    'لا يوجد حساب مقيم مرتبط.',
+  ),
+  'Aucun élément trouvé': ('Nothing found', 'لم يتم العثور على شيء'),
+  'Aucune demande dans cette catégorie.': (
+    'No request in this category.',
+    'لا توجد طلبات في هذه الفئة.',
+  ),
+  'Aucune demande trouvée.': ('No request found.', 'لم يتم العثور على طلبات.'),
+  'Cet espace est réservé aux administrateurs.': (
+    'This space is for administrators only.',
+    'هذه المساحة مخصصة للمسؤولين.',
+  ),
+  'Cet espace est réservé aux résidents.': (
+    'This space is for residents only.',
+    'هذه المساحة مخصصة للمقيمين.',
+  ),
+  'Cette demande a été prise en charge et ne peut plus être modifiée.': (
+    'This request is being handled and can no longer be edited.',
+    'بدأت معالجة هذا الطلب ولم يعد بالإمكان تعديله.',
+  ),
+  'Cette demande ne vous appartient pas.': (
+    'This request does not belong to you.',
+    'هذا الطلب لا يخصك.',
+  ),
+  'Cette demande n’existe plus.': (
+    'This request no longer exists.',
+    'هذا الطلب لم يعد موجودًا.',
+  ),
+  'Champ obligatoire': ('Required field', 'حقل مطلوب'),
+  'Commencer le traitement': ('Start treatment', 'بدء المعالجة'),
+  'Confirmer la livraison': ('Confirm delivery', 'تأكيد التسليم'),
+  'Confirmer la livraison ?': ('Confirm delivery?', 'هل تريد تأكيد التسليم؟'),
+  'Connectez-vous pour accéder au linge.': (
+    'Sign in to open Laundry.',
+    'سجّل الدخول لفتح مساحة الغسيل.',
+  ),
+  'Création': ('Created', 'إنشاء'),
+  'Déposé': ('Deposited', 'تم الإيداع'),
+  'Détails': ('Details', 'التفاصيل'),
+  'En cours': ('In progress', 'قيد التنفيذ'),
+  'En traitement': ('Processing', 'قيد المعالجة'),
+  'Enregistrer': ('Save', 'حفظ'),
+  'Fermer': ('Close', 'إغلاق'),
+  'Gestion du linge': ('Laundry management', 'إدارة الغسيل'),
+  'Gestion du pressing': ('Laundry workshop', 'إدارة المغسلة'),
+  'Historique': ('History', 'السجل'),
+  'Historique des statuts': ('Status history', 'سجل الحالات'),
+  'Impossible de charger les demandes.': (
+    'Unable to load requests.',
+    'تعذر تحميل الطلبات.',
+  ),
+  'Impossible de charger l’historique.': (
+    'Unable to load the history.',
+    'تعذر تحميل السجل.',
+  ),
+  'Impossible d’enregistrer. Veuillez réessayer.': (
+    'Unable to save. Please try again.',
+    'تعذر الحفظ. يرجى إعادة المحاولة.',
+  ),
+  'Lavage': ('Washing', 'غسيل'),
+  'Le statut a changé. Actualisez les demandes.': (
+    'The status changed. Refresh the requests.',
+    'تغيرت الحالة. حدّث الطلبات.',
+  ),
+  'Livraison du linge': ('Laundry delivery', 'تسليم الغسيل'),
+  'Livré': ('Delivered', 'تم التسليم'),
+  'Livrées': ('Delivered', 'تم تسليمها'),
+  'Marquer comme livré': ('Mark as delivered', 'تحديد كمُسلَّم'),
+  'Marquer comme prêt': ('Mark as ready', 'تحديد كجاهز'),
+  'Mes demandes de linge': ('My laundry requests', 'طلبات الغسيل الخاصة بي'),
+  'Modification enregistrée.': ('Change saved.', 'تم حفظ التغيير.'),
+  'Modifier': ('Edit', 'تعديل'),
+  'Modifier la demande': ('Edit request', 'تعديل الطلب'),
+  'Nettoyage à sec': ('Dry cleaning', 'تنظيف جاف'),
+  'Nouvelle demande': ('New request', 'طلب جديد'),
+  'Prêt': ('Ready', 'جاهز'),
+  'Repassage': ('Ironing', 'كي'),
+  'Réessayer': ('Try again', 'إعادة المحاولة'),
+  'Seules vos demandes déposées peuvent être modifiées ou supprimées.': (
+    'Only your deposited requests can be edited or deleted.',
+    'يمكن تعديل أو حذف طلباتك المودعة فقط.',
+  ),
+  'Supprimer': ('Delete', 'حذف'),
+  'Supprimer la commande': ('Delete request', 'حذف الطلب'),
+  'Supprimer la demande ?': ('Delete this request?', 'هل تريد حذف هذا الطلب؟'),
+  'Sélectionnez un compte résident existant.': (
+    'Select an existing resident account.',
+    'اختر حساب مقيم موجودًا.',
+  ),
+  'Sélectionnez un compte résident.': (
+    'Select a resident account.',
+    'اختر حساب مقيم.',
+  ),
+  'Toutes': ('All', 'الكل'),
+  'Transition non autorisée pour ce rôle.': (
+    'This role cannot make that change.',
+    'هذا الدور لا يسمح بهذا التغيير.',
+  ),
+  'Votre compte ne permet pas cette opération.': (
+    'Your account does not allow this operation.',
+    'حسابك لا يسمح بهذه العملية.',
+  ),
+  'Votre rôle ne permet pas l’accès à cet espace.': (
+    'Your role cannot open this space.',
+    'دورك لا يسمح بدخول هذه المساحة.',
+  ),
+  'Vous n’avez aucune demande de linge.': (
+    'You have no laundry requests.',
+    'ليس لديك أي طلبات غسيل.',
+  ),
+  'Vérifiez les informations de la demande.': (
+    'Check the request information.',
+    'تحقق من معلومات الطلب.',
+  ),
+  'À traiter': ('To process', 'بانتظار المعالجة'),
+};

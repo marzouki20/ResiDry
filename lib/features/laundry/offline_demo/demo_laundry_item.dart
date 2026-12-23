@@ -1,9 +1,4 @@
-enum LaundryStatus {
-  deposited,
-  processing,
-  ready,
-  delivered,
-}
+enum LaundryStatus { deposited, processing, ready, delivered }
 
 class LaundryItem {
   final String id;

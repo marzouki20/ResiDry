@@ -1,0 +1,309 @@
+    // ======================= LAUNDRY (Ben Dziri Sabaa) =======================
+    // Paste this block into firestore.rules, just before the last two "}".
+    // It only adds laundry_* collections: no existing rule is changed.
+
+    function laundryRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function laundryIs(role) {
+      return request.auth != null && laundryRole() == role;
+    }
+    function laundryStaff() {
+      return request.auth != null
+        && laundryRole() in ['Administrateur', 'Société de lavage', 'Livreur'];
+    }
+    function laundryItem(id) {
+      return get(/databases/$(database)/documents/laundry_items/$(id)).data;
+    }
+    function laundryItemAfter(id) {
+      return getAfter(/databases/$(database)/documents/laundry_items/$(id)).data;
+    }
+    // True when the request itself is deleted in the same transaction.
+    function laundryItemRemoved(id) {
+      return !existsAfter(/databases/$(database)/documents/laundry_items/$(id));
+    }
+    function laundryPaid(id) {
+      return exists(/databases/$(database)/documents/laundry_payments/$(id));
+    }
+    function laundryChanged() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    function laundryNextRevision() {
+      return request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.updated_at == request.time;
+    }
+    // Every status change must be recorded in laundry_events at the same time.
+    function laundryLogged(sourceId, revision) {
+      return existsAfter(/databases/$(database)/documents/laundry_events/$(sourceId + '_' + string(revision)));
+    }
+
+    // Name, language and notification choices published by each account.
+    match /laundry_profiles/{uid} {
+      allow read: if request.auth != null
+                  && (request.auth.uid == uid || laundryIs('Administrateur'));
+      allow create, update: if request.auth != null
+                  && request.auth.uid == uid
+                  && request.resource.data.role == laundryRole()
+                  && request.resource.data.name is string
+                  && request.resource.data.name.size() <= 200
+                  && request.resource.data.keys().hasOnly(['name', 'role',
+                       'language', 'email_notifications', 'sms_notifications',
+                       'phone', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /laundry_services/{serviceId} {
+      allow read: if request.auth != null;
+      allow write: if laundryIs('Administrateur');
+    }
+
+    match /laundry_tariffs/{tariffId} {
+      allow read, create, update: if laundryIs('Administrateur');
+      allow delete: if false;
+    }
+
+    match /laundry_items/{itemId} {
+      function mine() {
+        return laundryIs('Résident') && resource.data.resident_id == request.auth.uid;
+      }
+      function step(from, to, extra) {
+        return resource.data.status == from
+          && request.resource.data.status == to
+          && request.resource.data.status_times[to] == request.time
+          && laundryChanged().hasOnly(['status', 'status_times', 'revision',
+               'updated_at'].concat(extra))
+          && laundryNextRevision()
+          && laundryLogged(itemId, request.resource.data.revision);
+      }
+
+      allow get: if request.auth != null && resource == null;
+      allow read: if laundryIs('Administrateur')
+                  || laundryIs('Société de lavage')
+                  || (request.auth != null && resource.data.resident_id == request.auth.uid)
+                  || (laundryIs('Livreur') && resource.data.status in ['ready', 'delivered']);
+
+      // A resident creates their own unpriced deposit.
+      allow create: if (laundryIs('Administrateur') || (
+                       laundryIs('Résident')
+                       && request.resource.data.resident_id == request.auth.uid
+                       && request.resource.data.status == 'deposited'
+                       && request.resource.data.price_confirmed == false
+                       && request.resource.data.get('reward_used', false) == false
+                       && request.resource.data.sorting.size() == 0))
+                    && request.resource.data.lines.size() > 0
+                    && request.resource.data.lines.size() <= 100
+                    && request.resource.data.has_complaint == false
+                    && request.resource.data.created_at == request.time
+                    && request.resource.data.revision == 1
+                    && laundryLogged(itemId, 1);
+
+      allow update: if laundryIs('Administrateur')
+                    && !laundryChanged().hasAny(['created_at', 'has_complaint'])
+                    && laundryNextRevision()
+                    && (request.resource.data.status == resource.data.status
+                        || laundryLogged(itemId, request.resource.data.revision));
+
+      // Until treatment starts, the resident edits the content. New articles
+      // always lose the confirmed price and their verified care label.
+      allow update: if mine()
+                    && resource.data.status == 'deposited'
+                    && laundryChanged().hasOnly(['lines', 'service_type',
+                         'urgency', 'treatment_due_at', 'price_confirmed',
+                         'sorting', 'reward_requested', 'reward_used',
+                         'revision', 'updated_at'])
+                    && laundryNextRevision()
+                    // Only an administrator grants a free wash.
+                    && (request.resource.data.get('reward_used', false) == false
+                        || !laundryChanged().hasAny(['reward_used', 'lines']))
+                    && request.resource.data.lines.size() > 0
+                    && request.resource.data.lines.size() <= 100
+                    && (!laundryChanged().hasAny(['lines', 'price_confirmed'])
+                        || (request.resource.data.price_confirmed == false
+                            && !laundryPaid(itemId)))
+                    && request.resource.data.sorting.diff(resource.data.sorting)
+                         .affectedKeys().hasOnly(
+                           resource.data.sorting.diff(request.resource.data.sorting).addedKeys());
+
+      // Opening a complaint protects the request from deletion.
+      allow update: if mine()
+                    && laundryChanged().hasOnly(['has_complaint'])
+                    && request.resource.data.has_complaint == true;
+
+      allow update: if laundryIs('Société de lavage')
+                    && (step('deposited', 'processing', [])
+                        || step('processing', 'ready', []));
+      allow update: if laundryIs('Société de lavage')
+                    && resource.data.status == 'deposited'
+                    && laundryChanged().hasOnly(['sorting', 'revision', 'updated_at'])
+                    && laundryNextRevision();
+      // "qr" is accepted only with the secret code of the resident's pass.
+      allow update: if laundryIs('Livreur')
+                    && step('ready', 'delivered', ['delivery_proof', 'delivery_code'])
+                    && (request.resource.data.delivery_proof == 'manual'
+                        || (request.resource.data.delivery_proof == 'qr'
+                            && request.resource.data.delivery_code
+                                 == get(/databases/$(database)/documents/laundry_passes/$(itemId)).data.code));
+
+      allow delete: if resource.data.has_complaint == false
+                    && !laundryPaid(itemId)
+                    && (laundryIs('Administrateur')
+                        || (mine() && resource.data.status == 'deposited'));
+    }
+
+    // Amounts stay private to the administrator and the laundry company.
+    match /laundry_pricing/{itemId} {
+      allow read: if laundryIs('Administrateur') || laundryIs('Société de lavage');
+      allow create, update: if laundryIs('Administrateur')
+                    && request.resource.data.total_millimes is int
+                    && request.resource.data.total_millimes >= 0
+                    && !laundryPaid(itemId);
+      allow delete: if laundryItemRemoved(itemId)
+                    && (laundryIs('Administrateur')
+                        || (request.auth != null
+                            && laundryItem(itemId).resident_id == request.auth.uid));
+    }
+
+    // Written once with the change it describes; removed only with its request.
+    match /laundry_events/{eventId} {
+      function valid(data) {
+        return data.actor_id == request.auth.uid
+          && data.created_at == request.time
+          && data.note is string && data.note.size() <= 2000
+          && data.resident_id == laundryItemAfter(data.laundry_id).resident_id;
+      }
+      allow read: if request.auth != null && (
+                    resource.data.resident_id == request.auth.uid
+                    || laundryIs('Administrateur')
+                    || (resource.data.event_type == 'laundry_status' && laundryStaff()));
+      allow create: if request.auth != null
+                    && valid(request.resource.data)
+                    && request.resource.data.event_type == 'laundry_status'
+                    && eventId == request.resource.data.laundry_id + '_'
+                         + string(request.resource.data.revision)
+                    && laundryItemAfter(request.resource.data.laundry_id).revision
+                         == request.resource.data.revision
+                    && laundryItemAfter(request.resource.data.laundry_id).updated_at
+                         == request.time
+                    && laundryItemAfter(request.resource.data.laundry_id).status
+                         == request.resource.data.new_status;
+      allow create: if request.auth != null
+                    && valid(request.resource.data)
+                    && request.resource.data.event_type == 'complaint_status'
+                    && eventId == request.resource.data.complaint_id + '_'
+                         + string(request.resource.data.revision)
+                    && getAfter(/databases/$(database)/documents/laundry_complaints/$(request.resource.data.complaint_id)).data.revision
+                         == request.resource.data.revision
+                    && getAfter(/databases/$(database)/documents/laundry_complaints/$(request.resource.data.complaint_id)).data.updated_at
+                         == request.time
+                    && getAfter(/databases/$(database)/documents/laundry_complaints/$(request.resource.data.complaint_id)).data.status
+                         == request.resource.data.new_status;
+      allow update: if false;
+      allow delete: if laundryItemRemoved(resource.data.laundry_id)
+                    && (laundryIs('Administrateur')
+                        || (request.auth != null
+                            && resource.data.resident_id == request.auth.uid));
+    }
+
+    match /laundry_complaints/{complaintId} {
+      allow read: if request.auth != null
+                  && (resource.data.resident_id == request.auth.uid
+                      || laundryIs('Administrateur'));
+      allow create: if laundryIs('Résident')
+                    && request.resource.data.resident_id == request.auth.uid
+                    && laundryItem(request.resource.data.laundry_id).resident_id == request.auth.uid
+                    && laundryItemAfter(request.resource.data.laundry_id).has_complaint == true
+                    && request.resource.data.reason in ['damaged', 'missing',
+                         'poorCleaning', 'treatmentDelay', 'other']
+                    && request.resource.data.description is string
+                    && request.resource.data.description.size() >= 10
+                    && request.resource.data.description.size() <= 4000
+                    && request.resource.data.status == 'submitted'
+                    && request.resource.data.decision_reason == null
+                    && request.resource.data.revision == 1
+                    && request.resource.data.created_at == request.time
+                    && laundryLogged(complaintId, 1);
+      allow update: if laundryIs('Administrateur')
+                    && laundryChanged().hasOnly(['status', 'decision_reason',
+                         'revision', 'updated_at'])
+                    && laundryNextRevision()
+                    && laundryLogged(complaintId, request.resource.data.revision)
+                    && ((resource.data.status == 'submitted'
+                         && request.resource.data.status == 'reviewing')
+                        || (resource.data.status == 'reviewing'
+                            && request.resource.data.status in ['resolved', 'rejected']
+                            && request.resource.data.decision_reason is string
+                            && request.resource.data.decision_reason.size() >= 10));
+      allow update: if request.auth != null
+                    && resource.data.resident_id == request.auth.uid
+                    && laundryChanged().hasOnly(['resident_seen_revision'])
+                    && request.resource.data.resident_seen_revision <= resource.data.revision;
+      allow delete: if false;
+    }
+
+    match /laundry_complaint_photos/{photoId} {
+      allow read: if request.auth != null
+                  && (resource.data.resident_id == request.auth.uid
+                      || laundryIs('Administrateur'));
+      allow create: if laundryIs('Résident')
+                    && request.resource.data.resident_id == request.auth.uid
+                    && request.resource.data.content_type == 'image/jpeg'
+                    && request.resource.data.size < 950000
+                    && photoId.matches('.*_[0-2]')
+                    && photoId[0:photoId.size() - 2] == request.resource.data.complaint_id
+                    && !exists(/databases/$(database)/documents/laundry_complaints/$(request.resource.data.complaint_id))
+                    && getAfter(/databases/$(database)/documents/laundry_complaints/$(request.resource.data.complaint_id)).data.resident_id
+                         == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Secret code of the QR pass: only the resident can read it.
+    match /laundry_passes/{itemId} {
+      allow get: if laundryIs('Résident')
+                 && laundryItem(itemId).resident_id == request.auth.uid;
+      allow create: if laundryIs('Résident')
+                    && laundryItem(itemId).resident_id == request.auth.uid
+                    && request.resource.data.keys().hasOnly(['code', 'created_at'])
+                    && request.resource.data.code.matches('^[A-Z2-9]{20}$')
+                    && request.resource.data.created_at == request.time;
+      allow list, update: if false;
+      allow delete: if laundryItemRemoved(itemId)
+                    && (laundryIs('Administrateur')
+                        || (request.auth != null
+                            && laundryItem(itemId).resident_id == request.auth.uid));
+    }
+
+    // One opinion per delivered request, never edited afterwards.
+    match /laundry_ratings/{itemId} {
+      allow get: if laundryIs('Résident') && resource == null;
+      allow read: if request.auth != null
+                  && (resource.data.resident_id == request.auth.uid
+                      || laundryIs('Administrateur')
+                      || laundryIs('Société de lavage'));
+      allow create: if laundryIs('Résident')
+                    && request.resource.data.keys().hasOnly(['resident_id',
+                         'resident_name', 'stars', 'comment', 'created_at'])
+                    && request.resource.data.resident_id == request.auth.uid
+                    && laundryItem(itemId).resident_id == request.auth.uid
+                    && laundryItem(itemId).status == 'delivered'
+                    && request.resource.data.resident_name.size() <= 200
+                    && request.resource.data.stars is int
+                    && request.resource.data.stars >= 1
+                    && request.resource.data.stars <= 5
+                    && request.resource.data.comment.size() <= 500
+                    && request.resource.data.created_at == request.time;
+      allow update, delete: if false;
+    }
+
+    // Written only by the Laundry API (Firebase Admin), never by a phone.
+    match /laundry_payments/{itemId} {
+      allow get: if request.auth != null && resource == null;
+      allow read: if request.auth != null
+                  && (resource.data.resident_id == request.auth.uid
+                      || laundryIs('Administrateur'));
+      allow write: if false;
+    }
+    match /laundry_notifications/{notificationId} {
+      allow read: if laundryIs('Administrateur');
+      allow write: if false;
+    }
+    // ===================== END OF LAUNDRY =====================

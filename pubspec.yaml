@@ -54,6 +54,7 @@ dependencies:
   crypto: ^3.0.8
   pdf: ^3.11.3
   printing: ^5.14.2
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_test:
