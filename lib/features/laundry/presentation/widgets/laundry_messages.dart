@@ -139,10 +139,6 @@ String laundryMessage(BuildContext context, String source) {
       'This QR code does not match this request.',
       'رمز QR هذا لا يطابق هذا الطلب.',
     ),
-    'Aucune livraison prête ne correspond à ce QR code.' => (
-      'No ready delivery matches this QR code.',
-      'لا يوجد تسليم جاهز يطابق رمز QR هذا.',
-    ),
     _ => null,
   };
   return translation == null

@@ -10,6 +10,7 @@ import 'package:ttttttteee/features/laundry/localization/laundry_locale.dart';
 import 'package:ttttttteee/features/laundry/presentation/laundry_page.dart';
 import 'package:ttttttteee/features/laundry/presentation/pages/laundry_workflow_page.dart';
 import 'package:ttttttteee/features/laundry/presentation/widgets/laundry_qr_code.dart';
+import 'package:ttttttteee/features/laundry/presentation/widgets/laundry_scan_result.dart';
 
 import 'support/laundry_fixture.dart';
 
@@ -104,12 +105,67 @@ void main() {
         findsOneWidget,
       );
       scanned = code;
+      await tester.tap(find.text('Scan again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pass found'), findsOneWidget);
+      expect((await f.read('laundry_items/R1'))!['status'], 'ready');
+      await tester.tap(find.text('Confirm delivery'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delivery confirmed'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Scan a pass'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Confirm delivery'));
+      expect(find.text('Already delivered'), findsOneWidget);
+      await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       expect(find.text('QR-verified delivery'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('every scan result fits a small phone', (tester) async {
+      final details = await f.as('admin').getDetails('R1');
+      for (final language in ['en', 'fr', 'ar']) {
+        await LaundryLanguageController.instance.select(language);
+        for (final outcome in LaundryScanOutcome.values) {
+          await show(
+            tester,
+            LaundryLocalized(
+              child: LaundryScanResult(
+                outcome: outcome,
+                item: details.item,
+                details: details,
+              ),
+            ),
+          );
+          expect(tester.takeException(), isNull, reason: '$language $outcome');
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
+    });
+
+    testWidgets('a refused scan is never shown as delivered', (tester) async {
+      await ready();
+      await show(
+        tester,
+        LaundryLocalized(
+          child: Scaffold(
+            body: LaundryWorkflowView(
+              repository: f.as('driver'),
+              role: LaundryRole.driver,
+              scan: (_) async => LaundryPassCode('R1', 'A' * 20),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Scan a pass'));
+      await tester.pumpAndSettle();
+      // Someone else completes the request while the result is open.
+      await f.db.doc('laundry_items/R1').update({'status': 'delivered'});
+      await tester.tap(find.text('Confirm delivery'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delivery not saved'), findsOneWidget);
+      expect(find.text('Delivery confirmed'), findsNothing);
     });
 
     testWidgets('only the resident sees the QR code', (tester) async {

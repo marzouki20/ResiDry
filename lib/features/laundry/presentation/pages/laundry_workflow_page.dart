@@ -15,6 +15,7 @@ import '../../data/models/laundry_report.dart';
 import 'laundry_dashboard_page.dart';
 import 'laundry_sorting_page.dart';
 import '../widgets/laundry_rating.dart';
+import '../widgets/laundry_scan_result.dart';
 import '../widgets/laundry_timing.dart';
 import 'laundry_scanner_page.dart';
 
@@ -328,23 +329,38 @@ class _LaundryWorkflowViewState extends State<LaundryWorkflowView>
   }
 
   Future<void> _scan() async {
-    final pass = await widget.scan(context);
-    if (pass == null || !mounted) return;
-    final item = items
-        .where((i) => i.id == pass.laundryId && i.status == LaundryStatus.ready)
-        .firstOrNull;
-    if (item == null) {
-      message('Aucune livraison prête ne correspond à ce QR code.');
-      return;
+    var again = true;
+    while (again) {
+      if (!mounted) return;
+      final pass = await widget.scan(context);
+      if (pass == null || !mounted) return;
+      again = await _showScan(pass);
     }
-    await _updateStatus(item, LaundryStatus.delivered, pass: pass);
   }
 
-  Future<void> _updateStatus(
-    LaundryItem item,
-    LaundryStatus newStatus, {
-    LaundryPassCode? pass,
-  }) async {
+  /// Returns true when the driver wants to scan another pass.
+  Future<bool> _showScan(LaundryPassCode pass) async {
+    final item = items.where((i) => i.id == pass.laundryId).firstOrNull;
+    final details = _report?.details[pass.laundryId];
+    Future<bool> show(LaundryScanOutcome outcome) =>
+        showLaundryScanResult(context, outcome, item: item, details: details);
+    if (item == null) return show(LaundryScanOutcome.unknown);
+    if (item.status == LaundryStatus.delivered) {
+      return show(LaundryScanOutcome.alreadyDelivered);
+    }
+    if (item.status != LaundryStatus.ready) {
+      return show(LaundryScanOutcome.notReady);
+    }
+    if (!await show(LaundryScanOutcome.found) || !mounted) return false;
+    final saved = await _save(item, LaundryStatus.delivered, pass: pass);
+    if (!mounted) return false;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    return show(
+      saved ? LaundryScanOutcome.delivered : LaundryScanOutcome.notSaved,
+    );
+  }
+
+  Future<void> _updateStatus(LaundryItem item, LaundryStatus newStatus) async {
     if (widget.role == LaundryRole.driver) {
       final confirmed = await showLaundryDialog<bool>(
         context: context,
@@ -371,6 +387,15 @@ class _LaundryWorkflowViewState extends State<LaundryWorkflowView>
       );
       if (confirmed != true || !mounted) return;
     }
+    await _save(item, newStatus);
+  }
+
+  Future<bool> _save(
+    LaundryItem item,
+    LaundryStatus newStatus, {
+    LaundryPassCode? pass,
+  }) async {
+    var saved = false;
     await perform(() async {
       await widget.repository.transitionStatus(
         item.id,
@@ -378,9 +403,11 @@ class _LaundryWorkflowViewState extends State<LaundryWorkflowView>
         newStatus: newStatus,
         pass: pass,
       );
+      saved = true;
       if (mounted && widget.role == LaundryRole.driver) {
         setState(() => selectedStatus = LaundryStatus.delivered);
       }
     });
+    return saved;
   }
 }
